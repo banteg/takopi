@@ -18,6 +18,7 @@ from .model import (
     ActionEvent,
     CompletedEvent,
     EngineId,
+    FollowupEvent,
     ResumeToken,
     StartedEvent,
     TakopiEvent,
@@ -322,6 +323,21 @@ class JsonlSubprocessRunner(BaseRunner):
     ) -> list[TakopiEvent]:
         raise NotImplementedError
 
+    def translate_after_completed(
+        self,
+        data: Any,
+        *,
+        state: Any,
+    ) -> list[TakopiEvent]:
+        """Translate output that arrives after `completed`.
+
+        Some engines keep running after the user turn ends and answer again
+        when background work finishes. Override this to turn those answers
+        into `FollowupEvent`s; any other event type returned here is dropped.
+        """
+        _ = data, state
+        return []
+
     def handle_started_event(
         self,
         event: StartedEvent,
@@ -522,16 +538,11 @@ class JsonlSubprocessRunner(BaseRunner):
         logger: Any,
         pid: int,
     ) -> list[TakopiEvent]:
-        if stream.did_emit_completed:
-            if not stream.ignored_after_completed:
-                log_pipeline(
-                    logger,
-                    "runner.drop.jsonl_after_completed",
-                    pid=pid,
-                )
-                stream.ignored_after_completed = True
-            return []
         line = raw_line.strip()
+        if stream.did_emit_completed:
+            return self._handle_line_after_completed(
+                line=line, stream=stream, state=state, logger=logger, pid=pid
+            )
         if not line:
             return []
         stream.jsonl_seq += 1
@@ -571,6 +582,44 @@ class JsonlSubprocessRunner(BaseRunner):
                 break
             output.append(evt)
         return output
+
+    def _handle_line_after_completed(
+        self,
+        *,
+        line: bytes,
+        stream: JsonlStreamState,
+        state: Any,
+        logger: Any,
+        pid: int,
+    ) -> list[TakopiEvent]:
+        followups: list[TakopiEvent] = []
+        if line:
+            try:
+                decoded = self.decode_jsonl(line=line)
+                events = (
+                    []
+                    if decoded is None
+                    else self.translate_after_completed(decoded, state=state)
+                )
+            except Exception as exc:  # noqa: BLE001
+                log_pipeline(
+                    logger,
+                    "runner.after_completed.error",
+                    pid=pid,
+                    error=str(exc),
+                )
+                events = []
+            followups = [evt for evt in events if isinstance(evt, FollowupEvent)]
+        if followups:
+            log_pipeline(logger, "runner.followup.seen", pid=pid, count=len(followups))
+        elif not stream.ignored_after_completed:
+            log_pipeline(
+                logger,
+                "runner.drop.jsonl_after_completed",
+                pid=pid,
+            )
+            stream.ignored_after_completed = True
+        return followups
 
     async def _iter_jsonl_events(
         self,

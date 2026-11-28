@@ -8,6 +8,7 @@ import takopi.runner as runner_module
 from takopi.model import (
     ActionEvent,
     CompletedEvent,
+    FollowupEvent,
     ResumeToken,
     StartedEvent,
     TakopiEvent,
@@ -413,3 +414,78 @@ async def test_jsonl_run_impl_branches(monkeypatch: pytest.MonkeyPatch) -> None:
     runner = _BranchingJsonlRunner()
     events = [evt async for evt in runner.run_impl("hello", None)]
     assert any(isinstance(evt, CompletedEvent) for evt in events)
+
+
+class _FollowupJsonlRunner(_RunJsonlRunner):
+    async def iter_json_lines(self, stream: Any) -> AsyncIterator[bytes]:
+        _ = stream
+        yield b'{"type": "started", "resume": "sid"}'
+        yield b'{"type": "completed", "resume": "sid"}'
+        yield b'{"type": "action"}'
+        yield b"invalid"
+        yield b'{"type": "followup"}'
+
+    def translate_after_completed(self, data: Any, *, state: Any) -> list[TakopiEvent]:
+        _ = state
+        if not isinstance(data, dict):
+            return []
+        if data.get("type") == "followup":
+            return [FollowupEvent(engine=self.engine, ok=True, answer="later")]
+        if data.get("type") == "action":
+            return [self.note_event("not allowed after completed", state=state)]
+        return []
+
+
+def _patch_fake_subprocess(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _FakeProc:
+        def __init__(self) -> None:
+            self.stdout = object()
+            self.stderr = object()
+            self.stdin = None
+            self.pid = 789
+
+        async def wait(self) -> int:
+            return 0
+
+    class _FakeManager:
+        async def __aenter__(self) -> _FakeProc:
+            return _FakeProc()
+
+        async def __aexit__(self, exc_type, exc, tb) -> None:
+            return None
+
+    async def fake_drain_stderr(*args: Any, **kwargs: Any) -> None:
+        _ = args, kwargs
+
+    monkeypatch.setattr(
+        runner_module, "manage_subprocess", lambda *args, **kwargs: _FakeManager()
+    )
+    monkeypatch.setattr(runner_module, "drain_stderr", fake_drain_stderr)
+
+
+@pytest.mark.anyio
+async def test_jsonl_run_impl_drops_lines_after_completed_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_fake_subprocess(monkeypatch)
+
+    events = [evt async for evt in _BranchingJsonlRunner().run_impl("hello", None)]
+
+    assert isinstance(events[-1], CompletedEvent)
+
+
+@pytest.mark.anyio
+async def test_jsonl_run_impl_emits_only_followups_after_completed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_fake_subprocess(monkeypatch)
+
+    events = [evt async for evt in _FollowupJsonlRunner().run_impl("hello", None)]
+
+    completed_idx = next(
+        idx for idx, evt in enumerate(events) if isinstance(evt, CompletedEvent)
+    )
+    after = events[completed_idx + 1 :]
+    assert len(after) == 1
+    assert isinstance(after[0], FollowupEvent)
+    assert after[0].answer == "later"

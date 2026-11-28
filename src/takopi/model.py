@@ -23,6 +23,7 @@ type TakopiEventType = Literal[
     "started",
     "action",
     "completed",
+    "followup",
 ]
 
 type ActionPhase = Literal["started", "updated", "completed"]
@@ -74,4 +75,17 @@ class CompletedEvent:
     usage: dict[str, Any] | None = None
 
 
-type TakopiEvent = StartedEvent | ActionEvent | CompletedEvent
+@dataclass(frozen=True, slots=True)
+class FollowupEvent:
+    """A later answer produced by background work after `completed`."""
+
+    type: Literal["followup"] = field(default="followup", init=False)
+    engine: EngineId
+    ok: bool
+    answer: str
+    resume: ResumeToken | None = None
+    error: str | None = None
+    usage: dict[str, Any] | None = None
+
+
+type TakopiEvent = StartedEvent | ActionEvent | CompletedEvent | FollowupEvent

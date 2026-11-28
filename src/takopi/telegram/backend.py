@@ -126,6 +126,7 @@ class TelegramBackend(TransportBackend):
             transport=transport,
             presenter=presenter,
             final_notify=final_notify,
+            background_timeout_s=settings.background_timeout_s,
         )
         cfg = TelegramBridgeConfig(
             bot=bot,

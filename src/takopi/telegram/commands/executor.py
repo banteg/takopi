@@ -391,6 +391,9 @@ class _TelegramCommandExecutor(CommandExecutor):
                 transport=capture,
                 presenter=self._exec_cfg.presenter,
                 final_notify=False,
+                # Capture returns one message; later answers can't be returned.
+                followups=False,
+                background_timeout_s=self._exec_cfg.background_timeout_s,
             )
             await _run_engine(
                 exec_cfg=exec_cfg,

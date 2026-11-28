@@ -141,8 +141,20 @@ The terminal event looks like:
 - `error = event.error` (if present)
 - `resume = ResumeToken(engine="claude", value=event.session_id)`
 - `usage = event.usage` (pass through)
-- Emit exactly one `completed` event; ignore any trailing JSON lines afterward.
+- Emit exactly one `completed` event, for the first `result`.
   No idle-timeout completion is used.
+
+#### Background tasks (later `result` events)
+
+When background tasks (`run_in_background` Bash commands or Agent subagents) are
+still running at the end of the turn, `claude -p` does not exit after the first
+`result`. It emits `system` events (`background_tasks_changed`, `task_started`,
+`task_notification`, `task_updated`), starts a new turn for each finished task,
+and emits another `result` for it. The process exits once no tasks remain.
+
+**Mapping:** every `result` after the first becomes a Takopi `followup` event
+(same fields as `completed`). All other lines after the first `result`
+(assistant/user messages, subagent events, `system` events) are ignored.
 
 #### Permission denials
 `result.permission_denials` may contain tool calls that were blocked. Emit a

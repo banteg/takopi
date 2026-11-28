@@ -1,11 +1,12 @@
 import uuid
+from functools import partial
 
 import anyio
 import pytest
 
 from takopi.runner_bridge import ExecBridgeConfig, IncomingMessage, handle_message
 from takopi.markdown import MarkdownParts, MarkdownPresenter
-from takopi.model import ResumeToken, TakopiEvent
+from takopi.model import CompletedEvent, FollowupEvent, ResumeToken, TakopiEvent
 from takopi.telegram.render import prepare_telegram
 from takopi.runners.codex import CodexRunner
 from takopi.runners.mock import Advance, Emit, Raise, Return, ScriptRunner, Wait
@@ -441,3 +442,280 @@ async def test_handle_message_error_preserves_resume_token() -> None:
     assert "error" in last_edit.lower()
     assert session_id in last_edit
     assert "codex resume" in last_edit.lower()
+
+
+BACKGROUND_SESSION = "019b66fc-64c2-7a71-81cd-081c504cfeb2"
+
+
+def _background_runner(*steps) -> ScriptRunner:
+    token = ResumeToken(engine=CODEX_ENGINE, value=BACKGROUND_SESSION)
+    return ScriptRunner(
+        [
+            Emit(
+                CompletedEvent(
+                    engine=CODEX_ENGINE, ok=True, answer="first", resume=token
+                )
+            ),
+            *steps,
+        ],
+        engine=CODEX_ENGINE,
+        resume_value=BACKGROUND_SESSION,
+    )
+
+
+def _followup(answer: str, *, ok: bool = True, error: str | None = None):
+    return FollowupEvent(
+        engine=CODEX_ENGINE,
+        ok=ok,
+        answer=answer,
+        resume=ResumeToken(engine=CODEX_ENGINE, value=BACKGROUND_SESSION),
+        error=error,
+    )
+
+
+def _sent_texts(transport: FakeTransport) -> list[str]:
+    return [call["message"].text for call in transport.send_calls]
+
+
+async def _wait_until(predicate) -> None:
+    with anyio.fail_after(2):
+        while not predicate():
+            await anyio.sleep(0.001)
+
+
+@pytest.mark.anyio
+async def test_final_answer_is_sent_before_background_work_finishes() -> None:
+    transport = FakeTransport()
+    hold = anyio.Event()
+    runner = _background_runner(Wait(hold), Emit(_followup("second")))
+    cfg = ExecBridgeConfig(
+        transport=transport, presenter=MarkdownPresenter(), final_notify=True
+    )
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(
+            partial(
+                handle_message,
+                cfg,
+                runner=runner,
+                incoming=IncomingMessage(channel_id=123, message_id=10, text="go"),
+                resume_token=None,
+            )
+        )
+        await _wait_until(lambda: any("first" in t for t in _sent_texts(transport)))
+        assert not any("second" in t for t in _sent_texts(transport))
+        hold.set()
+
+    followup_call = transport.send_calls[-1]
+    assert "second" in followup_call["message"].text
+    assert "follow-up" in followup_call["message"].text
+    assert "codex resume" in followup_call["message"].text.lower()
+    assert followup_call["options"].reply_to.message_id == 10
+    assert followup_call["options"].notify is True
+    assert followup_call["options"].replace is None
+
+
+@pytest.mark.anyio
+async def test_followup_is_sent_to_incoming_thread() -> None:
+    transport = FakeTransport()
+    runner = _background_runner(Emit(_followup("second")))
+    cfg = ExecBridgeConfig(
+        transport=transport, presenter=MarkdownPresenter(), final_notify=True
+    )
+
+    await handle_message(
+        cfg,
+        runner=runner,
+        incoming=IncomingMessage(
+            channel_id=123, message_id=10, text="go", thread_id=77
+        ),
+        resume_token=None,
+    )
+
+    assert transport.send_calls[-1]["options"].thread_id == 77
+
+
+@pytest.mark.anyio
+async def test_failed_followup_renders_error() -> None:
+    transport = FakeTransport()
+    runner = _background_runner(Emit(_followup("", ok=False, error="bg failed")))
+    cfg = ExecBridgeConfig(
+        transport=transport, presenter=MarkdownPresenter(), final_notify=True
+    )
+
+    await handle_message(
+        cfg,
+        runner=runner,
+        incoming=IncomingMessage(channel_id=123, message_id=10, text="go"),
+        resume_token=None,
+    )
+
+    text = transport.send_calls[-1]["message"].text
+    assert "bg failed" in text
+    assert "error" in text
+
+
+@pytest.mark.anyio
+async def test_empty_followup_is_not_sent() -> None:
+    transport = FakeTransport()
+    runner = _background_runner(Emit(_followup("   ")))
+    cfg = ExecBridgeConfig(
+        transport=transport, presenter=MarkdownPresenter(), final_notify=True
+    )
+
+    await handle_message(
+        cfg,
+        runner=runner,
+        incoming=IncomingMessage(channel_id=123, message_id=10, text="go"),
+        resume_token=None,
+    )
+
+    assert "first" in transport.send_calls[-1]["message"].text
+
+
+@pytest.mark.anyio
+async def test_followups_disabled_are_not_sent() -> None:
+    transport = FakeTransport()
+    runner = _background_runner(Emit(_followup("second")))
+    cfg = ExecBridgeConfig(
+        transport=transport,
+        presenter=MarkdownPresenter(),
+        final_notify=True,
+        followups=False,
+    )
+
+    await handle_message(
+        cfg,
+        runner=runner,
+        incoming=IncomingMessage(channel_id=123, message_id=10, text="go"),
+        resume_token=None,
+        background_status_delay_s=0,
+    )
+
+    assert not any("second" in t for t in _sent_texts(transport))
+    assert not any("background" in t for t in _sent_texts(transport))
+
+
+@pytest.mark.anyio
+async def test_background_status_message_tracks_running_task() -> None:
+    transport = FakeTransport()
+    hold = anyio.Event()
+    runner = _background_runner(Wait(hold), Emit(_followup("second")))
+    cfg = ExecBridgeConfig(
+        transport=transport, presenter=MarkdownPresenter(), final_notify=True
+    )
+    running_tasks: dict = {}
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(
+            partial(
+                handle_message,
+                cfg,
+                runner=runner,
+                incoming=IncomingMessage(channel_id=123, message_id=10, text="go"),
+                resume_token=None,
+                running_tasks=running_tasks,
+                background_status_delay_s=0,
+            )
+        )
+        await _wait_until(
+            lambda: any("background" in t for t in _sent_texts(transport))
+        )
+        status_call = next(
+            call
+            for call in transport.send_calls
+            if "background" in call["message"].text
+        )
+        status_ref = status_call["ref"]
+        assert status_call["options"].notify is False
+        assert status_call["options"].reply_to.message_id == 10
+        assert list(running_tasks) == [status_ref]
+        running_task = running_tasks[status_ref]
+        assert not running_task.done.is_set()
+        hold.set()
+
+    assert running_task.done.is_set()
+    assert running_tasks == {}
+    assert status_ref in transport.delete_calls
+    assert "second" in transport.send_calls[-1]["message"].text
+
+
+@pytest.mark.anyio
+async def test_no_background_status_when_runner_exits_quickly() -> None:
+    transport = FakeTransport()
+    runner = _background_runner()
+    cfg = ExecBridgeConfig(
+        transport=transport, presenter=MarkdownPresenter(), final_notify=True
+    )
+
+    await handle_message(
+        cfg,
+        runner=runner,
+        incoming=IncomingMessage(channel_id=123, message_id=10, text="go"),
+        resume_token=None,
+        running_tasks={},
+    )
+
+    assert len(transport.send_calls) == 2
+    assert "first" in transport.send_calls[-1]["message"].text
+
+
+@pytest.mark.anyio
+async def test_cancel_during_background_work_stops_runner() -> None:
+    transport = FakeTransport()
+    hold = anyio.Event()
+    runner = _background_runner(Wait(hold), Emit(_followup("second")))
+    cfg = ExecBridgeConfig(
+        transport=transport, presenter=MarkdownPresenter(), final_notify=True
+    )
+    running_tasks: dict = {}
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(
+            partial(
+                handle_message,
+                cfg,
+                runner=runner,
+                incoming=IncomingMessage(channel_id=123, message_id=10, text="go"),
+                resume_token=None,
+                running_tasks=running_tasks,
+                background_status_delay_s=0,
+            )
+        )
+        await _wait_until(
+            lambda: bool(running_tasks) and len(transport.send_calls) == 3
+        )
+        status_ref = next(iter(running_tasks))
+        running_tasks[status_ref].cancel_requested.set()
+
+    assert not any("second" in t for t in _sent_texts(transport))
+    last_edit = transport.edit_calls[-1]
+    assert last_edit["ref"] == status_ref
+    assert "cancelled" in last_edit["message"].text
+    assert running_tasks == {}
+
+
+@pytest.mark.anyio
+async def test_background_timeout_stops_runner() -> None:
+    transport = FakeTransport()
+    never = anyio.Event()
+    runner = _background_runner(Wait(never), Emit(_followup("second")))
+    cfg = ExecBridgeConfig(
+        transport=transport,
+        presenter=MarkdownPresenter(),
+        final_notify=True,
+        background_timeout_s=0.05,
+    )
+
+    with anyio.fail_after(2):
+        await handle_message(
+            cfg,
+            runner=runner,
+            incoming=IncomingMessage(channel_id=123, message_id=10, text="go"),
+            resume_token=None,
+            running_tasks={},
+            background_status_delay_s=0,
+        )
+
+    assert not any("second" in t for t in _sent_texts(transport))
+    assert "timed out" in transport.edit_calls[-1]["message"].text

@@ -178,6 +178,7 @@ class ScriptRunner(MockRunner):
                 yield session_evt
                 await anyio.sleep(0)
 
+            emitted_completed = False
             for step in self._script:
                 if isinstance(step, Emit):
                     if step.at is not None:
@@ -189,6 +190,8 @@ class ScriptRunner(MockRunner):
                         and event_out.ok is None
                     ):
                         event_out = replace(event_out, ok=True)
+                    if isinstance(event_out, CompletedEvent):
+                        emitted_completed = True
                     yield event_out
                     await anyio.sleep(0)
                     continue
@@ -213,6 +216,8 @@ class ScriptRunner(MockRunner):
                     return
                 raise RuntimeError(f"Unhandled script step: {step!r}")
 
+            if emitted_completed:
+                return
             yield CompletedEvent(
                 engine=self.engine,
                 resume=token,

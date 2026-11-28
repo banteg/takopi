@@ -255,8 +255,9 @@ This mirrors CodexRunner’s “started → completed” item tracking and rende
 
     * `total_cost_usd`, `usage`, `modelUsage`, `duration_ms`, `duration_api_ms`, `num_turns` ([Claude Code][3])
   * Always include `resume` (same session_id).
-* Emit exactly one completed event per run. After emitting it, ignore any
-  trailing JSON lines (do not emit a second completion).
+* Emit exactly one completed event per run, for the first `result`. With
+  background tasks still running, Claude emits further `result` messages after
+  it; emit each as a `followup` event and ignore every other trailing line.
 * We do not use an idle-timeout completion; completion is driven by Claude’s
   `result` event or process exit handling.
 

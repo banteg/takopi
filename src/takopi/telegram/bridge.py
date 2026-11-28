@@ -128,7 +128,7 @@ def _normalized_progress_label(label: str) -> str:
 
 
 def _is_terminal_progress_label(label: str) -> bool:
-    return _normalized_progress_label(label) in {"cancelled", "steered"}
+    return _normalized_progress_label(label) in {"cancelled", "steered", "timed out"}
 
 
 @dataclass(frozen=True, slots=True)

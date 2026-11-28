@@ -12,6 +12,7 @@ from .model import (
     ActionPhase,
     CompletedEvent,
     EngineId,
+    FollowupEvent,
     ResumeToken,
     StartedEvent,
 )
@@ -165,6 +166,25 @@ class EventFactory:
             ok=False,
             answer=answer,
             resume=resume,
+            error=error,
+            usage=usage,
+        )
+
+    def followup(
+        self,
+        *,
+        ok: bool,
+        answer: str,
+        resume: ResumeToken | None = None,
+        error: str | None = None,
+        usage: dict[str, Any] | None = None,
+    ) -> FollowupEvent:
+        resolved_resume = resume if resume is not None else self._resume
+        return FollowupEvent(
+            engine=self.engine,
+            ok=ok,
+            answer=answer,
+            resume=resolved_resume,
             error=error,
             usage=usage,
         )

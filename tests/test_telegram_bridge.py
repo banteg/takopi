@@ -6,6 +6,7 @@ import anyio
 import pytest
 
 from takopi import commands, plugins
+from takopi.runner_bridge import BACKGROUND_STATUS_LABEL
 from takopi.telegram.commands.executor import _CaptureTransport, _run_engine
 from takopi.telegram.commands.file_transfer import _handle_file_get, _handle_file_put
 from takopi.telegram.commands.model import _handle_model_command
@@ -301,6 +302,27 @@ def test_telegram_presenter_clears_button_on_steered() -> None:
     rendered = presenter.render_progress(state, elapsed_s=0.0, label="steered")
 
     assert rendered.extra["reply_markup"]["inline_keyboard"] == []
+
+
+def test_telegram_presenter_clears_button_on_timed_out() -> None:
+    presenter = TelegramPresenter()
+    state = ProgressTracker(engine="codex").snapshot()
+
+    rendered = presenter.render_progress(state, elapsed_s=0.0, label="`timed out`")
+
+    assert rendered.extra["reply_markup"]["inline_keyboard"] == []
+
+
+def test_telegram_presenter_background_status_has_cancel_button() -> None:
+    presenter = TelegramPresenter()
+    state = ProgressTracker(engine="claude").snapshot()
+
+    rendered = presenter.render_progress(
+        state, elapsed_s=0.0, label=BACKGROUND_STATUS_LABEL
+    )
+
+    reply_markup = rendered.extra["reply_markup"]
+    assert reply_markup["inline_keyboard"][0][0]["callback_data"] == "takopi:cancel"
 
 
 def test_telegram_presenter_progress_shows_steer_button_for_queued() -> None:

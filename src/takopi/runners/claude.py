@@ -12,7 +12,14 @@ import msgspec
 from ..backends import EngineBackend, EngineConfig
 from ..events import EventFactory
 from ..logging import get_logger
-from ..model import Action, ActionKind, EngineId, ResumeToken, TakopiEvent
+from ..model import (
+    Action,
+    ActionKind,
+    CompletedEvent,
+    EngineId,
+    ResumeToken,
+    TakopiEvent,
+)
 from ..runner import JsonlSubprocessRunner, ResumeTokenMixin, Runner
 from .run_options import get_run_options
 from ..schemas import claude as claude_schema
@@ -261,6 +268,9 @@ def translate_claude_event(
             if ok and not result_text and state.last_assistant_text:
                 result_text = state.last_assistant_text
 
+            # Background work can start another turn after this result; its
+            # fallback answer must not reuse text from this turn.
+            state.last_assistant_text = None
             resume = ResumeToken(engine=ENGINE, value=event.session_id)
             error = None if ok else _extract_error(event)
             usage = _usage_payload(event)
@@ -411,6 +421,32 @@ class ClaudeRunner(ResumeTokenMixin, JsonlSubprocessRunner):
             state=state,
             factory=state.factory,
         )
+
+    def translate_after_completed(
+        self,
+        data: claude_schema.StreamJsonMessage,
+        *,
+        state: ClaudeStreamState,
+    ) -> list[TakopiEvent]:
+        # With background tasks running, `claude -p` stays alive after the
+        # first result and emits one more turn per task notification.
+        events = translate_claude_event(
+            data,
+            title=self.session_title,
+            state=state,
+            factory=state.factory,
+        )
+        return [
+            state.factory.followup(
+                ok=evt.ok,
+                answer=evt.answer,
+                resume=evt.resume,
+                error=evt.error,
+                usage=evt.usage,
+            )
+            for evt in events
+            if isinstance(evt, CompletedEvent)
+        ]
 
     def process_error_events(
         self,
