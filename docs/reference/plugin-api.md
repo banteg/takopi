@@ -69,7 +69,7 @@ dependencies = ["takopi>=0.14,<0.15"]
 |--------|---------|
 | `EngineId` | Engine id type alias |
 | `ResumeToken` | Resume token (engine + value) |
-| `StartedEvent` / `ActionEvent` / `CompletedEvent` | Core event types |
+| `StartedEvent` / `ActionEvent` / `CompletedEvent` / `FollowupEvent` | Core event types |
 | `Action` | Action metadata for `ActionEvent` |
 | `ActionState` / `ProgressState` / `ProgressTracker` | Progress tracking helpers for presenters |
 | `RunContext` | Project/branch context |
@@ -116,7 +116,7 @@ Runners emit events in a strict sequence (see `tests/test_runner_contract.py`):
 
 - Exactly **one** `StartedEvent`
 - Exactly **one** `CompletedEvent`
-- `CompletedEvent` is **last**
+- `CompletedEvent` is **last**, except for `FollowupEvent`s (later answers from background work)
 - `CompletedEvent.resume == StartedEvent.resume`
 
 Action events are optional. The minimal valid run is:

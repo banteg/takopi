@@ -21,6 +21,7 @@ from .model import (
     ActionEvent,
     CompletedEvent,
     EngineId,
+    FollowupEvent,
     ResumeToken,
     StartedEvent,
 )
@@ -67,6 +68,7 @@ __all__ = [
     "EngineId",
     "ExecBridgeConfig",
     "EventFactory",
+    "FollowupEvent",
     "IncomingMessage",
     "JsonlSubprocessRunner",
     "MessageRef",

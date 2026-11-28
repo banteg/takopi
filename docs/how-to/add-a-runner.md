@@ -40,6 +40,7 @@ Takopi’s core types live in `takopi.model`:
 - `StartedEvent(engine, resume, title?, meta?)`
 - `ActionEvent(engine, action, phase, ok?, message?, level?)`
 - `CompletedEvent(engine, ok, answer, resume?, error?, usage?)`
+- `FollowupEvent(engine, ok, answer, resume?, error?, usage?)`
 
 Runners **must not** invent new event types. They translate engine output into these.
 
@@ -49,7 +50,7 @@ A run must produce events with these invariants (see `tests/test_runner_contract
 
 - Exactly **one** `StartedEvent`.
 - Exactly **one** `CompletedEvent`.
-- `CompletedEvent` is the **last** event.
+- `CompletedEvent` is the **last** event, except for `FollowupEvent`s.
 - `CompletedEvent.resume == StartedEvent.resume` (same token).
 
 Action events are optional (minimal runner mode):
@@ -151,6 +152,15 @@ Takopi provides `JsonlSubprocessRunner`, which:
 - reads stdout line-by-line as JSONL bytes
 - calls your `decode_jsonl(...)` and then `translate(...)` to convert each event into Takopi events
 - guarantees “exactly one CompletedEvent” behavior
+- passes output that arrives after `completed` to `translate_after_completed(...)`; by default it is dropped
+
+#### Background work after the answer (optional)
+
+Some CLIs keep running after the turn ends and answer again when background work
+(e.g. a background subagent) finishes. Override `translate_after_completed(data, state=...)`
+to return a `FollowupEvent` for each later answer. Takopi sends each one as a new
+message; any other event type returned from this method is dropped. See
+`ClaudeRunner.translate_after_completed` for an example.
 - provides safe fallbacks for rc != 0 or stream ending without a completion event
 
 #### Define a state object

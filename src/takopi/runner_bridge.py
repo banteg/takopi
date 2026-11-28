@@ -8,7 +8,13 @@ import anyio
 
 from .context import RunContext
 from .logging import bind_run_context, get_logger
-from .model import CompletedEvent, ResumeToken, StartedEvent, TakopiEvent
+from .model import (
+    CompletedEvent,
+    FollowupEvent,
+    ResumeToken,
+    StartedEvent,
+    TakopiEvent,
+)
 from .presenter import Presenter
 from .markdown import render_event_cli
 from .runner import Runner, RunnerTurnControl
@@ -24,6 +30,13 @@ from .transport import (
 )
 
 logger = get_logger(__name__)
+
+# Grace period before showing the background status message, so runs whose
+# process exits right after the answer don't flash a status message.
+BACKGROUND_STATUS_DELAY_S = 1.0
+BACKGROUND_STATUS_LABEL = "background tasks running"
+BACKGROUND_TIMEOUT_LABEL = "`timed out`"
+FOLLOWUP_LABEL = "follow-up"
 
 
 def _log_runner_event(evt: TakopiEvent) -> None:
@@ -85,6 +98,8 @@ class ExecBridgeConfig:
     transport: Transport
     presenter: Presenter
     final_notify: bool
+    followups: bool = True
+    background_timeout_s: float | None = None
 
 
 @dataclass(slots=True)
@@ -288,6 +303,7 @@ async def send_initial_progress(
 @dataclass(slots=True)
 class RunOutcome:
     cancelled: bool = False
+    timed_out: bool = False
     completed: CompletedEvent | None = None
     resume: ResumeToken | None = None
 
@@ -300,14 +316,27 @@ async def run_runner_with_cancel(
     edits: ProgressEdits,
     running_task: RunningTask | None,
     on_thread_known: Callable[[ResumeToken, anyio.Event], Awaitable[None]] | None,
+    on_completed: Callable[[CompletedEvent], Awaitable[None]] | None = None,
+    on_followup: Callable[[FollowupEvent], Awaitable[None]] | None = None,
+    background_timeout_s: float | None = None,
 ) -> RunOutcome:
     outcome = RunOutcome()
     async with anyio.create_task_group() as tg:
+
+        async def stop_after_timeout(timeout_s: float) -> None:
+            await anyio.sleep(timeout_s)
+            logger.info("runner.background_timeout", timeout_s=timeout_s)
+            outcome.timed_out = True
+            tg.cancel_scope.cancel()
 
         async def run_runner() -> None:
             try:
                 async for evt in runner.run(prompt, resume_token):
                     _log_runner_event(evt)
+                    if isinstance(evt, FollowupEvent):
+                        if on_followup is not None:
+                            await on_followup(evt)
+                        continue
                     if isinstance(evt, StartedEvent):
                         outcome.resume = evt.resume
                         bind_run_context(resume=evt.resume.value)
@@ -326,6 +355,13 @@ async def run_runner_with_cancel(
                         outcome.resume = evt.resume or outcome.resume
                         outcome.completed = evt
                     await edits.on_event(evt)
+                    if isinstance(evt, CompletedEvent):
+                        # The runner may keep going for background work; bound
+                        # that phase, not the user turn itself.
+                        if background_timeout_s is not None:
+                            tg.start_soon(stop_after_timeout, background_timeout_s)
+                        if on_completed is not None:
+                            await on_completed(evt)
             finally:
                 tg.cancel_scope.cancel()
 
@@ -356,6 +392,14 @@ def sync_resume_token(
     resume = resume or tracker.resume
     tracker.set_resume(resume)
     return resume
+
+
+def _answer_with_error(*, ok: bool, answer: str, error: str | None) -> str:
+    if ok is False and error:
+        if answer.strip():
+            return f"{answer}\n\n{error}"
+        return str(error)
+    return answer
 
 
 async def send_result_message(
@@ -411,6 +455,7 @@ async def handle_message(
     | None = None,
     progress_ref: MessageRef | None = None,
     clock: Callable[[], float] = time.monotonic,
+    background_status_delay_s: float = BACKGROUND_STATUS_DELAY_S,
 ) -> None:
     logger.info(
         "handle.incoming",
@@ -475,10 +520,105 @@ async def handle_message(
 
     outcome = RunOutcome()
     error: Exception | None = None
+    final_sent = False
+    runner_done = anyio.Event()
+    background_status_ref: MessageRef | None = None
+
+    def render_status(label: str) -> RenderedMessage:
+        # A bare tracker keeps the action list and resume line out of the
+        # status message; both are already in the final answer above it.
+        state = ProgressTracker(engine=runner.engine).snapshot(
+            context_line=context_line
+        )
+        return cfg.presenter.render_progress(
+            state, elapsed_s=clock() - started_at, label=label
+        )
+
+    async def show_background_status() -> None:
+        nonlocal background_status_ref
+        with anyio.move_on_after(background_status_delay_s):
+            await runner_done.wait()
+        if runner_done.is_set():
+            return
+        sent_ref, _ = await _send_or_edit_message(
+            cfg.transport,
+            channel_id=incoming.channel_id,
+            message=render_status(BACKGROUND_STATUS_LABEL),
+            reply_to=user_ref,
+            notify=False,
+            thread_id=incoming.thread_id,
+        )
+        background_status_ref = sent_ref
+        if (
+            sent_ref is not None
+            and running_task is not None
+            and running_tasks is not None
+            and not runner_done.is_set()
+        ):
+            # Cancel from the status message stops the background work.
+            running_tasks[sent_ref] = running_task
 
     async with anyio.create_task_group() as tg:
         if progress_ref is not None:
             tg.start_soon(run_edits)
+
+        async def deliver_final(completed: CompletedEvent) -> None:
+            nonlocal final_sent
+            # Give pending progress edits a chance to flush if they're ready.
+            await anyio.sleep(0)
+            edits_scope.cancel()
+            await _send_completed(
+                cfg,
+                runner=runner,
+                completed=completed,
+                resume=outcome.resume,
+                tracker=progress_tracker,
+                context_line=context_line,
+                elapsed=clock() - started_at,
+                user_ref=user_ref,
+                progress_ref=progress_ref,
+                thread_id=incoming.thread_id,
+            )
+            final_sent = True
+            if running_tasks is not None and progress_ref is not None:
+                running_tasks.pop(progress_ref, None)
+            if cfg.followups:
+                tg.start_soon(show_background_status)
+
+        async def deliver_followup(followup: FollowupEvent) -> None:
+            if not cfg.followups:
+                return
+            answer = _answer_with_error(
+                ok=followup.ok, answer=followup.answer, error=followup.error
+            )
+            if followup.ok and not answer.strip():
+                logger.info("runner.followup.empty")
+                return
+            sync_resume_token(progress_tracker, followup.resume)
+            state = progress_tracker.snapshot(
+                resume_formatter=runner.format_resume,
+                context_line=context_line,
+            )
+            rendered = cfg.presenter.render_final(
+                state,
+                elapsed_s=clock() - started_at,
+                status=FOLLOWUP_LABEL if followup.ok else "error",
+                answer=answer,
+            )
+            logger.info(
+                "runner.followup",
+                ok=followup.ok,
+                answer_len=len(answer),
+                elapsed_s=round(clock() - started_at, 2),
+            )
+            await _send_or_edit_message(
+                cfg.transport,
+                channel_id=incoming.channel_id,
+                message=rendered,
+                reply_to=user_ref,
+                notify=True,
+                thread_id=incoming.thread_id,
+            )
 
         try:
             outcome = await run_runner_with_cancel(
@@ -488,6 +628,9 @@ async def handle_message(
                 edits=edits,
                 running_task=running_task,
                 on_thread_known=on_thread_known,
+                on_completed=deliver_final,
+                on_followup=deliver_followup,
+                background_timeout_s=cfg.background_timeout_s,
             )
         except Exception as exc:
             error = exc
@@ -497,6 +640,7 @@ async def handle_message(
                 error_type=exc.__class__.__name__,
             )
         finally:
+            runner_done.set()
             if running_task is not None and running_tasks is not None:
                 running_task.done.set()
                 if progress_ref is not None:
@@ -507,6 +651,16 @@ async def handle_message(
             edits_scope.cancel()
 
     elapsed = clock() - started_at
+
+    if final_sent:
+        await _finish_background_status(
+            cfg,
+            status_ref=background_status_ref,
+            running_tasks=running_tasks,
+            outcome=outcome,
+            render_status=render_status,
+        )
+        return
 
     if error is not None:
         sync_resume_token(progress_tracker, outcome.resume)
@@ -570,25 +724,33 @@ async def handle_message(
         )
         return
 
-    if outcome.completed is None:
-        raise RuntimeError("runner finished without a completed event")
+    raise RuntimeError("runner finished without a completed event")
 
-    completed = outcome.completed
+
+async def _send_completed(
+    cfg: ExecBridgeConfig,
+    *,
+    runner: Runner,
+    completed: CompletedEvent,
+    resume: ResumeToken | None,
+    tracker: ProgressTracker,
+    context_line: str | None,
+    elapsed: float,
+    user_ref: MessageRef,
+    progress_ref: MessageRef | None,
+    thread_id: ThreadId | None,
+) -> None:
     run_ok = completed.ok
     run_error = completed.error
-
-    final_answer = completed.answer
-    if run_ok is False and run_error:
-        if final_answer.strip():
-            final_answer = f"{final_answer}\n\n{run_error}"
-        else:
-            final_answer = str(run_error)
+    final_answer = _answer_with_error(
+        ok=run_ok, answer=completed.answer, error=run_error
+    )
 
     status = (
         "error" if run_ok is False else ("done" if final_answer.strip() else "error")
     )
     resume_value = None
-    resume_token = completed.resume or outcome.resume
+    resume_token = completed.resume or resume
     if resume_token is not None:
         resume_value = resume_token.value
     logger.info(
@@ -597,11 +759,11 @@ async def handle_message(
         error=run_error,
         answer_len=len(final_answer or ""),
         elapsed_s=round(elapsed, 2),
-        action_count=progress_tracker.action_count,
+        action_count=tracker.action_count,
         resume=resume_value,
     )
-    sync_resume_token(progress_tracker, completed.resume or outcome.resume)
-    state = progress_tracker.snapshot(
+    sync_resume_token(tracker, completed.resume or resume)
+    state = tracker.snapshot(
         resume_formatter=runner.format_resume,
         context_line=context_line,
     )
@@ -622,7 +784,7 @@ async def handle_message(
 
     await send_result_message(
         cfg,
-        channel_id=incoming.channel_id,
+        channel_id=user_ref.channel_id,
         reply_to=user_ref,
         progress_ref=progress_ref,
         message=final_rendered,
@@ -630,5 +792,30 @@ async def handle_message(
         edit_ref=edit_ref,
         replace_ref=progress_ref,
         delete_tag="final",
-        thread_id=incoming.thread_id,
+        thread_id=thread_id,
     )
+
+
+async def _finish_background_status(
+    cfg: ExecBridgeConfig,
+    *,
+    status_ref: MessageRef | None,
+    running_tasks: RunningTasks | None,
+    outcome: RunOutcome,
+    render_status: Callable[[str], RenderedMessage],
+) -> None:
+    if outcome.timed_out or outcome.cancelled:
+        logger.info(
+            "handle.background_stopped",
+            timed_out=outcome.timed_out,
+            cancelled=outcome.cancelled,
+        )
+    if status_ref is None:
+        return
+    if running_tasks is not None:
+        running_tasks.pop(status_ref, None)
+    if outcome.timed_out or outcome.cancelled:
+        label = BACKGROUND_TIMEOUT_LABEL if outcome.timed_out else "`cancelled`"
+        await cfg.transport.edit(ref=status_ref, message=render_status(label))
+        return
+    await cfg.transport.delete(ref=status_ref)

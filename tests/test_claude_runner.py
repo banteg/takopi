@@ -6,7 +6,13 @@ import anyio
 import pytest
 
 import takopi.runners.claude as claude_runner
-from takopi.model import ActionEvent, CompletedEvent, ResumeToken, StartedEvent
+from takopi.model import (
+    ActionEvent,
+    CompletedEvent,
+    FollowupEvent,
+    ResumeToken,
+    StartedEvent,
+)
 from takopi.runners.claude import (
     ClaudeRunner,
     ClaudeStreamState,
@@ -423,3 +429,120 @@ async def test_run_strips_anthropic_api_key_by_default(tmp_path, monkeypatch) ->
         if isinstance(event, CompletedEvent):
             answer = event.answer
     assert answer == "api=set"
+
+
+def _write_replay_claude(tmp_path: Path, fixture: str) -> Path:
+    fixture_path = Path(__file__).parent / "fixtures" / fixture
+    claude_path = tmp_path / "claude"
+    claude_path.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys\n"
+        f"with open({str(fixture_path)!r}, encoding='utf-8') as handle:\n"
+        "    for line in handle:\n"
+        "        sys.stdout.write(line)\n"
+        "        sys.stdout.flush()\n",
+        encoding="utf-8",
+    )
+    claude_path.chmod(0o755)
+    return claude_path
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("fixture", "followup_answer"),
+    [
+        ("claude_stream_json_background_bash.jsonl", "SECOND_ANSWER\nBG_DONE_42"),
+        ("claude_stream_json_background_agent.jsonl", "SECOND_ANSWER PURPLE"),
+    ],
+)
+async def test_run_emits_followup_for_background_results(
+    tmp_path, fixture: str, followup_answer: str
+) -> None:
+    claude_path = _write_replay_claude(tmp_path, fixture)
+    runner = ClaudeRunner(claude_cmd=str(claude_path))
+
+    seen = [evt async for evt in runner.run("hello", None)]
+
+    completed = [evt for evt in seen if isinstance(evt, CompletedEvent)]
+    assert len(completed) == 1
+    assert completed[0].ok is True
+    assert completed[0].answer == "FIRST_ANSWER"
+
+    after_completed = seen[seen.index(completed[0]) + 1 :]
+    assert [type(evt) for evt in after_completed] == [FollowupEvent]
+    followup = after_completed[0]
+    assert isinstance(followup, FollowupEvent)
+    assert followup.ok is True
+    assert followup.answer == followup_answer
+    assert followup.resume == completed[0].resume
+    assert followup.usage is not None
+    assert "total_cost_usd" in followup.usage
+
+
+def test_translate_after_completed_ignores_non_result_events() -> None:
+    runner = ClaudeRunner(claude_cmd="claude")
+    state = ClaudeStreamState()
+    assistant = _decode_event(
+        {
+            "type": "assistant",
+            "message": {
+                "id": "msg_1",
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": "toolu_1",
+                        "name": "Bash",
+                        "input": {"command": "ls"},
+                    }
+                ],
+            },
+        }
+    )
+
+    assert runner.translate_after_completed(assistant, state=state) == []
+
+
+def test_translate_after_completed_uses_last_text_of_followup_turn() -> None:
+    runner = ClaudeRunner(claude_cmd="claude")
+    state = ClaudeStreamState(last_assistant_text="stale first answer")
+    first_result = _decode_event(
+        {
+            "type": "result",
+            "subtype": "success",
+            "duration_ms": 1,
+            "duration_api_ms": 1,
+            "is_error": False,
+            "num_turns": 1,
+            "result": "",
+        }
+    )
+    translate_claude_event(
+        first_result, title="claude", state=state, factory=state.factory
+    )
+    text = _decode_event(
+        {
+            "type": "assistant",
+            "message": {
+                "id": "msg_2",
+                "content": [{"type": "text", "text": "background done"}],
+            },
+        }
+    )
+    empty_result = _decode_event(
+        {
+            "type": "result",
+            "subtype": "success",
+            "duration_ms": 1,
+            "duration_api_ms": 1,
+            "is_error": False,
+            "num_turns": 1,
+            "result": "",
+        }
+    )
+
+    assert runner.translate_after_completed(text, state=state) == []
+    events = runner.translate_after_completed(empty_result, state=state)
+
+    assert len(events) == 1
+    assert isinstance(events[0], FollowupEvent)
+    assert events[0].answer == "background done"

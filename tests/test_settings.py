@@ -84,6 +84,39 @@ def test_validate_settings_data_rejects_invalid_bot_token_type(tmp_path: Path) -
         validate_settings_data(data, config_path=config_path)
 
 
+def test_background_timeout_defaults_to_unlimited(tmp_path: Path) -> None:
+    config_path = tmp_path / "takopi.toml"
+    data = {
+        "transport": "telegram",
+        "transports": {"telegram": {"bot_token": "token", "chat_id": 123}},
+    }
+
+    settings = validate_settings_data(data, config_path=config_path)
+
+    telegram = settings.transports.telegram
+    assert telegram is not None
+    assert telegram.background_timeout_s is None
+
+
+def test_validate_settings_data_rejects_non_positive_background_timeout(
+    tmp_path: Path,
+) -> None:
+    config_path = tmp_path / "takopi.toml"
+    data = {
+        "transport": "telegram",
+        "transports": {
+            "telegram": {
+                "bot_token": "token",
+                "chat_id": 123,
+                "background_timeout_s": 0,
+            }
+        },
+    }
+
+    with pytest.raises(ConfigError, match="background_timeout_s"):
+        validate_settings_data(data, config_path=config_path)
+
+
 def test_validate_settings_data_rejects_empty_default_engine(tmp_path: Path) -> None:
     config_path = tmp_path / "takopi.toml"
     data = {

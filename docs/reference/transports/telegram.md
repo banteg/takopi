@@ -178,6 +178,37 @@ instead:
 Split mode sends multiple messages. Each chunk includes the footer; follow-up
 chunks add a "continued (N/M)" header.
 
+## Background work and follow-up messages
+
+Some engines keep working after they answer. Claude Code, for example, can start
+subagents or shell commands in the background and answer again when they finish.
+
+- Takopi sends the final answer as soon as the turn ends.
+- While background work runs, a "background tasks running" status message with
+  a `cancel` button replies to your prompt. Cancel stops the engine, including
+  its background work. The status message is removed when the engine exits.
+- Each later answer arrives as a new **follow-up** message in reply to your
+  prompt, with a notification.
+- Until the engine exits, the thread stays busy: new prompts for it are queued.
+
+Background work is not time-limited by default. To cap it:
+
+=== "takopi config"
+
+    ```sh
+    takopi config set transports.telegram.background_timeout_s 1800
+    ```
+
+=== "toml"
+
+    ```toml
+    [transports.telegram]
+    background_timeout_s = 1800 # seconds; unset = no limit
+    ```
+
+When the timeout expires, takopi stops the engine and marks the status message
+as `timed out`.
+
 ## Forum topics (optional)
 
 If you chose the **workspace** workflow during onboarding, topics are already enabled.

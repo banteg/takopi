@@ -96,6 +96,7 @@ Takopi MUST support:
 * `started`
 * `action`
 * `completed`
+* `followup`
 
 Minimal runner mode is supported:
 
@@ -154,6 +155,25 @@ Optional:
 * `resume: ResumeToken`   (final token; new or existing, if known)
 * `error: str | None`     (fatal error message, if any)
 * `usage: dict`           (telemetry/usage if available)
+
+#### 4.3.4 `followup`
+
+A later answer from background work that the engine started during the run
+(e.g. background subagents or background shell commands) and finished after
+`completed`.
+
+Required:
+
+* `type: "followup"`
+* `engine: EngineId`
+* `ok: bool`          (success/failure of the follow-up turn)
+* `answer: str`       (follow-up answer; MAY be empty)
+
+Optional:
+
+* `resume: ResumeToken`
+* `error: str | None`
+* `usage: dict`
 
 ### 4.4 Action schema (MUST; stable IDs)
 
@@ -251,7 +271,8 @@ New thread rule (`resume is None`):
 
 ### 5.5 Completion
 
-* If the run reaches `started`, and then terminates under the runner’s control (success or detected failure), the runner MUST emit exactly one `completed` event and it MUST be the last event.
+* If the run reaches `started`, and then terminates under the runner’s control (success or detected failure), the runner MUST emit exactly one `completed` event and it MUST be the last event other than `followup` events.
+* `completed` ends the user turn. If the engine keeps working in the background after that turn, the runner MAY keep running and emit one `followup` event per later answer. It MUST NOT emit other event types after `completed`.
 * If the runner never obtains a ResumeToken (e.g., fatal failure before session init), it MAY emit no `started` and no `completed`.
 
 ### 5.6 Event delivery semantics (MUST)
@@ -272,6 +293,7 @@ The bridge MUST:
 * Start runner execution with cancellation support
 * Maintain a progress message while avoiding excessive edits
 * Publish a final message containing status, answer, and resume line (when known)
+* Publish each `followup` answer as a new message (per §6.4.1)
 * Support `/cancel` for in-flight runs
 
 The bridge MUST NOT:
@@ -321,6 +343,22 @@ The final output MUST include:
 * a status line (`done` / `error` / `cancelled`)
 * the final `answer` (if any)
 * the ResumeLine if known (and MUST include it if `started` was received)
+
+The bridge MUST publish the final message when `completed` is observed, even if
+the runner has not finished yet.
+
+### 6.4.1 Background work and follow-up messages
+
+* While the runner keeps running after `completed`, the run still occupies its
+  thread (per §5.3/§6.2); later prompts for that thread stay queued.
+* The bridge SHOULD show a status message with a cancel affordance while it
+  waits for background work. Cancelling it MUST stop the runner (per §6.5).
+* Each non-empty `followup` MUST be published as a new message in reply to the
+  user’s prompt, with a status line (`follow-up` / `error`), the answer, and the
+  ResumeLine if known.
+* The bridge MAY bound the background phase with a configurable timeout; when
+  it expires, the bridge MUST stop the runner and mark the status message as
+  timed out.
 
 ### 6.5 Cancellation `/cancel` (MUST)
 
