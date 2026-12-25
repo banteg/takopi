@@ -1308,7 +1308,9 @@ class AppServerCodexRunner(ResumeTokenMixin, BaseRunner):
             thread_id = resume.value
             await client.ensure_thread_loaded(thread_id)
         else:
-            thread_params: dict[str, Any] = {"cwd": str(get_run_base_dir())}
+            thread_params: dict[str, Any] = {
+                "cwd": str(get_run_base_dir() or Path.cwd())
+            }
             if run_options is not None and run_options.model:
                 thread_params["model"] = str(run_options.model)
             thread_started = await client.thread_start(thread_params)

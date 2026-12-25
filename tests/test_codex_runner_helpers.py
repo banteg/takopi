@@ -357,6 +357,7 @@ async def test_app_server_codex_runner_translates_turn_notifications(
         "    elif method == 'initialized':\n"
         "        pass\n"
         "    elif method == 'thread/start':\n"
+        f"        assert msg['params']['cwd'] == {str(Path.cwd())!r}, msg['params']\n"
         "        send({'id': req_id, 'result': {'thread': {'id': 'thread-1'}}})\n"
         "    elif method == 'turn/start':\n"
         "        turn = {'id': 'turn-1', 'status': 'running', 'items': []}\n"
