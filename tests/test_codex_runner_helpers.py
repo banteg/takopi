@@ -269,6 +269,26 @@ async def test_app_server_client_fails_waiters_on_clean_eof(tmp_path: Path) -> N
         await client.start()
 
 
+@pytest.mark.anyio
+async def test_app_server_client_keeps_routing_after_turn_receiver_closes() -> None:
+    client = _AppServerClient(codex_cmd="codex", extra_args=[])
+    first = await client.subscribe_turn("turn-1")
+    second = await client.subscribe_turn("turn-2")
+
+    # A late notification can arrive between closing the receiver and unsubscribing.
+    await first.aclose()
+    await client._route_notification(
+        {"method": "turn/completed", "params": {"turn": {"id": "turn-1"}}}
+    )
+    message = {"method": "turn/completed", "params": {"turn": {"id": "turn-2"}}}
+    await client._route_notification(message)
+    assert second.receive_nowait() == message
+
+    await second.aclose()
+    await client.unsubscribe_turn("turn-1")
+    await client.unsubscribe_turn("turn-2")
+
+
 def test_app_server_client_handles_server_requests() -> None:
     client = _AppServerClient(codex_cmd="codex", extra_args=[])
 

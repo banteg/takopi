@@ -911,7 +911,7 @@ class _AppServerClient:
                 return
         try:
             await sender.send(message)
-        except anyio.ClosedResourceError:
+        except (anyio.ClosedResourceError, anyio.BrokenResourceError):
             return
 
     async def _fail_all(self, exc: BaseException) -> None:
