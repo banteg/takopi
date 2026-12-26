@@ -31,15 +31,17 @@ Provide the **`pi`** engine backend so Takopi can:
 Takopi appends a **single backticked** resume line at the end of the message, like:
 
 ```text
-`pi --session ccd569e0`
+`pi --session ccd569e0-4e1b-4c7d-a981-637ed4107310`
 ```
 
 Notes:
 
 * `pi --resume/-r` opens an interactive session picker, so Takopi uses `--session <token>` instead.
-* The resume token is the **session id** (short prefix), derived from the session
+* The resume token is the **full session id**, derived from the session
   header line (`{"type":"session", ...}`) emitted to stdout in `--mode json`.
   This requires **pi-coding-agent >= 0.45.1**.
+* Pi still accepts short prefixes, but nearby UUIDv7 sessions can share the same prefix.
+  Use the full id to resume a specific session.
 * If the path contains spaces, the runner will quote it.
 
 ### Non-interactive runs

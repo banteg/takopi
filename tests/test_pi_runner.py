@@ -99,14 +99,22 @@ def test_translate_error_fixture() -> None:
     assert completed.answer == "Request failed."
 
 
-def test_session_id_promotion_from_stdout() -> None:
+@pytest.mark.parametrize(
+    "session_id",
+    [
+        "ccd569e0-4e1b-4c7d-a981-637ed4107310",
+        "019b547f-378e-70b4-9bc5-b970c2ff3928",
+        "019b547f-3920-7ba1-a4fd-bd48cd8b74cc",
+    ],
+)
+def test_session_id_promotion_preserves_full_id(session_id: str) -> None:
     state = PiStreamState(
         resume=ResumeToken(engine=ENGINE, value="session.jsonl"),
         allow_id_promotion=True,
     )
     events = translate_pi_event(
         pi_schema.SessionHeader(
-            id="ccd569e0-4e1b-4c7d-a981-637ed4107310",
+            id=session_id,
             version=3,
             timestamp="2026-01-13T00:33:34.702Z",
             cwd="/tmp",
@@ -116,7 +124,9 @@ def test_session_id_promotion_from_stdout() -> None:
         state=state,
     )
     started = next(evt for evt in events if isinstance(evt, StartedEvent))
-    assert started.resume.value == "ccd569e0"
+    assert started.resume.value == session_id
+    runner = PiRunner(extra_args=[], model=None, provider=None)
+    assert runner.extract_resume(runner.format_resume(started.resume)) == started.resume
 
 
 def test_extract_resume_keeps_session_path(tmp_path: Path) -> None:
