@@ -38,8 +38,6 @@ ENGINE: EngineId = "pi"
 
 _RESUME_RE = re.compile(r"(?im)^\s*`?pi\s+--session\s+(?P<token>.+?)`?\s*$")
 
-_SESSION_ID_PREFIX_LEN = 8
-
 
 @dataclass(slots=True)
 class PiStreamState:
@@ -63,16 +61,6 @@ def _looks_like_session_path(token: str) -> bool:
     return token.startswith("~")
 
 
-def _short_session_id(session_id: str) -> str:
-    if not session_id:
-        return session_id
-    if "-" in session_id:
-        return session_id.split("-", 1)[0]
-    if len(session_id) > _SESSION_ID_PREFIX_LEN:
-        return session_id[:_SESSION_ID_PREFIX_LEN]
-    return session_id
-
-
 def _maybe_promote_session_id(state: PiStreamState, session_id: str | None) -> None:
     if not session_id:
         return
@@ -82,7 +70,8 @@ def _maybe_promote_session_id(state: PiStreamState, session_id: str | None) -> N
         return
     if not _looks_like_session_path(state.resume.value):
         return
-    state.resume = ResumeToken(engine=ENGINE, value=_short_session_id(session_id))
+    # UUIDv7 sessions created close together can share the first eight hex digits.
+    state.resume = ResumeToken(engine=ENGINE, value=session_id)
     state.allow_id_promotion = False
 
 
