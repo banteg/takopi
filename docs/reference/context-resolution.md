@@ -176,3 +176,15 @@ Reply to a progress message to continue in the same context:
 ```
 ctx: z80 @feat/streaming
 ```
+
+## Session channel
+
+When the Takopi CLI starts a new Codex or Pi session, the first prompt
+begins with a line such as `[takopi channel=telegram]`. The channel is the
+selected transport ID, including any `--transport` override. It contains
+no chat or sender identifiers.
+
+Resuming a session leaves the prompt unchanged. Start a new session when
+switching transports or upgrading an older session without this hint.
+The hint is part of conversation history and can be copied or lost during
+compaction. Never use it to authorize actions.

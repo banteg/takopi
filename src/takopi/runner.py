@@ -6,12 +6,14 @@ import json
 import re
 import subprocess
 from collections.abc import AsyncIterator, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Protocol, cast
 from weakref import WeakValueDictionary
 
 import anyio
 
+from .ids import is_valid_id
 from .logging import get_logger, log_pipeline
 from .model import (
     Action,
@@ -25,6 +27,8 @@ from .model import (
 from .utils.paths import get_run_base_dir
 from .utils.streams import drain_stderr, iter_bytes_lines
 from .utils.subprocess import manage_subprocess
+
+active_transport: ContextVar[str | None] = ContextVar("takopi.transport", default=None)
 
 
 class ResumeTokenMixin:
@@ -95,6 +99,14 @@ class BaseRunner(SessionLockMixin):
     def run(
         self, prompt: str, resume: ResumeToken | None
     ) -> AsyncIterator[TakopiEvent]:
+        channel = active_transport.get()
+        if (
+            resume is None
+            and self.engine in ("codex", "pi")
+            and channel
+            and is_valid_id(channel)
+        ):
+            prompt = f"[takopi channel={channel}]\n{prompt}"
         return self.run_locked(prompt, resume)
 
     async def run_locked(

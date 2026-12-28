@@ -17,6 +17,7 @@ from ..engines import get_backend
 from ..ids import RESERVED_CHAT_COMMANDS
 from ..lockfile import LockError, LockHandle, acquire_lock, token_fingerprint
 from ..logging import get_logger, setup_logging
+from ..runner import active_transport
 from ..runtime_loader import build_runtime_spec, resolve_plugins_allowlist
 from ..settings import TakopiSettings, load_settings, load_settings_if_exists
 from ..transports import SetupResult, get_transport
@@ -301,13 +302,17 @@ def _run_auto_router(
         )
         lock_handle = acquire_config_lock_fn(config_path, lock_token)
         runtime = spec.to_runtime(config_path=config_path)
-        transport_backend.build_and_run(
-            final_notify=final_notify,
-            default_engine_override=default_engine_override,
-            config_path=config_path,
-            transport_config=transport_config,
-            runtime=runtime,
-        )
+        token = active_transport.set(transport_id)
+        try:
+            transport_backend.build_and_run(
+                final_notify=final_notify,
+                default_engine_override=default_engine_override,
+                config_path=config_path,
+                transport_config=transport_config,
+                runtime=runtime,
+            )
+        finally:
+            active_transport.reset(token)
     except ConfigError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from exc

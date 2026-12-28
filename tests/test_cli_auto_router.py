@@ -7,6 +7,7 @@ import pytest
 
 from takopi import cli
 from takopi.backends import EngineBackend, SetupIssue
+from takopi.runner import active_transport
 from takopi.settings import TakopiSettings
 from takopi.transports import SetupResult
 
@@ -55,6 +56,7 @@ class _FakeTransport:
                 "transport_config": transport_config,
                 "config_path": config_path,
                 "runtime": runtime,
+                "channel": active_transport.get(),
                 "final_notify": final_notify,
                 "default_engine_override": default_engine_override,
             }
@@ -113,7 +115,8 @@ def test_run_auto_router_success_releases_lock(monkeypatch, tmp_path: Path) -> N
         onboard=False,
     )
 
-    assert transport.build_calls
+    assert transport.build_calls[0]["channel"] == "wire"
+    assert active_transport.get() is None
     assert lock.released is True
     assert spec_calls["reserved"] == cli.RESERVED_CHAT_COMMANDS
     assert transport.lock_calls[0][0] == {}

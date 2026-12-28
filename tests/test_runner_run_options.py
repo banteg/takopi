@@ -1,6 +1,9 @@
+import pytest
+
+from takopi.runner import active_transport
 from takopi.model import ResumeToken
 from takopi.runners.claude import ClaudeRunner
-from takopi.runners.codex import CodexRunner
+from takopi.runners.codex import AppServerCodexRunner, CodexRunner
 from takopi.runners.opencode import OpenCodeRunner, OpenCodeStreamState
 from takopi.runners.pi import ENGINE as PI_ENGINE, PiRunner, PiStreamState
 from takopi.runners.run_options import EngineRunOptions, apply_run_options
@@ -79,3 +82,35 @@ def test_pi_run_options_override_reasoning() -> None:
     assert "--thinking" in args
     thinking_idx = args.index("--thinking") + 1
     assert args[thinking_idx] == "high"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("channel", ["telegram", "wire", None, "bad\nid"])
+@pytest.mark.parametrize(
+    "runner",
+    [
+        CodexRunner(codex_cmd="codex", extra_args=[]),
+        AppServerCodexRunner(codex_cmd="codex", extra_args=[]),
+        PiRunner(extra_args=[], model=None, provider=None),
+        ClaudeRunner(claude_cmd="claude"),
+    ],
+)
+async def test_transport_hint_only_on_session_start(monkeypatch, runner, channel):
+    prompts = []
+
+    async def record(prompt, resume):
+        prompts.append(prompt)
+        yield None
+
+    monkeypatch.setattr(runner, "run_impl", record)
+    token = active_transport.set(channel)
+    try:
+        for resume in (None, ResumeToken(engine=runner.engine, value="session")):
+            async for _ in runner.run("hello", resume):
+                pass
+    finally:
+        active_transport.reset(token)
+    prefix = ""
+    if channel in ("telegram", "wire") and runner.engine != "claude":
+        prefix = f"[takopi channel={channel}]\n"
+    assert prompts == [prefix + "hello", "hello"]
