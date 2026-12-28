@@ -7,11 +7,12 @@ from dataclasses import dataclass, field
 import anyio
 
 from .context import RunContext
+from .ids import is_valid_id
 from .logging import bind_run_context, get_logger
 from .model import CompletedEvent, ResumeToken, StartedEvent, TakopiEvent
 from .presenter import Presenter
 from .markdown import render_event_cli
-from .runner import Runner, RunnerTurnControl
+from .runner import Runner, RunnerTurnControl, active_transport
 from .progress import ProgressTracker
 from .transport import (
     ChannelId,
@@ -301,6 +302,10 @@ async def run_runner_with_cancel(
     running_task: RunningTask | None,
     on_thread_known: Callable[[ResumeToken, anyio.Event], Awaitable[None]] | None,
 ) -> RunOutcome:
+    channel = active_transport.get()
+    if resume_token is None and channel and is_valid_id(channel):
+        prompt = f"[takopi channel={channel}]\n{prompt}"
+
     outcome = RunOutcome()
     async with anyio.create_task_group() as tg:
 

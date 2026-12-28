@@ -13,7 +13,6 @@ from weakref import WeakValueDictionary
 
 import anyio
 
-from .ids import is_valid_id
 from .logging import get_logger, log_pipeline
 from .model import (
     Action,
@@ -99,14 +98,6 @@ class BaseRunner(SessionLockMixin):
     def run(
         self, prompt: str, resume: ResumeToken | None
     ) -> AsyncIterator[TakopiEvent]:
-        channel = active_transport.get()
-        if (
-            resume is None
-            and self.engine in ("codex", "pi")
-            and channel
-            and is_valid_id(channel)
-        ):
-            prompt = f"[takopi channel={channel}]\n{prompt}"
         return self.run_locked(prompt, resume)
 
     async def run_locked(

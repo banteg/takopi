@@ -179,7 +179,8 @@ ctx: z80 @feat/streaming
 
 ## Session channel
 
-When the Takopi CLI starts a new Codex or Pi session, the first prompt
+For any engine launched through the CLI and the shared message handler
+(`handle_message`), the first prompt of a new session
 begins with a line such as `[takopi channel=telegram]`. The channel is the
 selected transport ID, including any `--transport` override. It contains
 no chat or sender identifiers.
