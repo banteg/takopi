@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
+
+PhotoHandler = Callable[[list], str]
 
 
 def _text(value: Any) -> str:
@@ -23,13 +26,15 @@ def _text(value: Any) -> str:
     return label
 
 
-def _blocks(value: object) -> str:
+def _blocks(value: object, photo: PhotoHandler | None) -> str:
     if not isinstance(value, list):
         return ""
-    return "\n\n".join(filter(None, (_block(b) for b in value if isinstance(b, dict))))
+    return "\n\n".join(
+        filter(None, (_block(b, photo) for b in value if isinstance(b, dict)))
+    )
 
 
-def _block(block: dict) -> str:
+def _block(block: dict, photo: PhotoHandler | None) -> str:
     kind = block.get("type")
     text = _text(block)
     if kind == "heading" and text:
@@ -40,11 +45,14 @@ def _block(block: dict) -> str:
         return f"```\n{text}\n```"
     if kind == "divider":
         return "---"
-    lines = [_text(block.get("summary")), text, _blocks(block.get("blocks"))]
+    lines = [_text(block.get("summary")), text, _blocks(block.get("blocks"), photo)]
+    sizes = block.get("photo")
+    if kind == "photo" and photo and isinstance(sizes, list):
+        lines.append(photo(sizes))
     items = block.get("items")
     if isinstance(items, list):
         for item in items:
-            if isinstance(item, dict) and (body := _blocks(item.get("blocks"))):
+            if isinstance(item, dict) and (body := _blocks(item.get("blocks"), photo)):
                 label = _text(item.get("label")) or "-"
                 if item.get("has_checkbox"):
                     label = "- [x]" if item.get("is_checked") else "- [ ]"
@@ -69,10 +77,12 @@ def _block(block: dict) -> str:
     return result
 
 
-def rich_message_text(message: dict | None) -> str | None:
+def rich_message_text(
+    message: dict | None, photo: PhotoHandler | None = None
+) -> str | None:
     if not message:
         return None
-    text = _blocks(message.get("blocks")).strip()
+    text = _blocks(message.get("blocks"), photo).strip()
     # Article content must not dispatch a bot command.
     if text.startswith("/"):
         return "> " + text

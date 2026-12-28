@@ -22,7 +22,9 @@ This document captures current behavior so transport changes stay intentional.
 For messages without text or a caption, it extracts readable content from
 [RichMessage](https://core.telegram.org/bots/api#richmessage) blocks, including
 nested lists, links, table rows and media captions. It also reads rich replies.
-Embedded files are not downloaded. A leading slash in an article is quoted
+Embedded photos use the existing file permissions and size checks when
+files and auto-put are enabled in prompt mode. A photo marker identifies
+each file in the article. The prompt lists saved paths and missing photos. A leading slash in an article is quoted
 so the article cannot trigger a slash command.
 
 ### Voice transcription

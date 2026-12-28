@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from dataclasses import replace
+from uuid import uuid4
 
 import anyio
 import msgspec
@@ -58,10 +60,23 @@ def _parse_incoming_message(
     chat_id: int | None = None,
     chat_ids: set[int] | None = None,
 ) -> TelegramIncomingMessage | None:
+    photos: list[TelegramDocument] = []
+
+    def article_photo(sizes: list) -> str:
+        try:
+            best = _best_photo(msgspec.convert(sizes, type=list[PhotoSize]))
+        except msgspec.ValidationError:
+            return "[photo unavailable]"
+        if not best or not best.file_id:
+            return "[photo unavailable]"
+        name = f"article-{uuid4().hex}.jpg"
+        photos.append(replace(_document_from_photo(best), file_name=name))
+        return f"[photo: {name}]"
+
     raw_text = msg.text
     caption = msg.caption
     if raw_text is None and caption is None:
-        raw_text = rich_message_text(msg.rich_message)
+        raw_text = rich_message_text(msg.rich_message, article_photo)
     text = raw_text if raw_text is not None else caption
     if text is None:
         text = ""
@@ -140,6 +155,7 @@ def _parse_incoming_message(
         is_forum=is_forum,
         voice=voice_payload,
         document=document_payload,
+        article_photos=tuple(photos),
         raw=msgspec.to_builtins(msg),
         update_id=update_id,
     )
