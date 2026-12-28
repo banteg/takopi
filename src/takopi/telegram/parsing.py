@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from dataclasses import replace
+from uuid import uuid4
 
 import anyio
 import msgspec
@@ -16,6 +18,7 @@ from .api_schemas import (
     Video,
 )
 from .client_api import BotClient
+from .incoming_rich import rich_message_text
 from .types import (
     TelegramCallbackQuery,
     TelegramDocument,
@@ -57,8 +60,23 @@ def _parse_incoming_message(
     chat_id: int | None = None,
     chat_ids: set[int] | None = None,
 ) -> TelegramIncomingMessage | None:
+    photos: list[TelegramDocument] = []
+
+    def article_photo(sizes: list) -> str:
+        try:
+            best = _best_photo(msgspec.convert(sizes, type=list[PhotoSize]))
+        except msgspec.ValidationError:
+            return "[photo unavailable]"
+        if not best or not best.file_id:
+            return "[photo unavailable]"
+        name = f"article-{uuid4().hex}.jpg"
+        photos.append(replace(_document_from_photo(best), file_name=name))
+        return f"[photo: {name}]"
+
     raw_text = msg.text
     caption = msg.caption
+    if raw_text is None and caption is None:
+        raw_text = rich_message_text(msg.rich_message, article_photo)
     text = raw_text if raw_text is not None else caption
     if text is None:
         text = ""
@@ -103,6 +121,8 @@ def _parse_incoming_message(
     reply = msg.reply_to_message
     reply_to_message_id = reply.message_id if reply is not None else None
     reply_to_text = reply.text if reply is not None else None
+    if reply is not None and reply_to_text is None:
+        reply_to_text = rich_message_text(reply.rich_message)
     reply_to_is_bot = (
         reply.from_.is_bot if reply is not None and reply.from_ is not None else None
     )
@@ -135,6 +155,7 @@ def _parse_incoming_message(
         is_forum=is_forum,
         voice=voice_payload,
         document=document_payload,
+        article_photos=tuple(photos),
         raw=msgspec.to_builtins(msg),
         update_id=update_id,
     )

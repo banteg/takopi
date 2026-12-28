@@ -83,6 +83,7 @@ class MessageReply(msgspec.Struct, forbid_unknown_fields=False):
     message_id: int
     text: str | None = None
     from_: User | None = msgspec.field(default=None, name="from")
+    rich_message: dict | None = None
 
 
 class Message(msgspec.Struct, forbid_unknown_fields=False):
@@ -107,6 +108,7 @@ class Message(msgspec.Struct, forbid_unknown_fields=False):
     video: Video | None = None
     photo: list[PhotoSize] | None = None
     sticker: Sticker | None = None
+    rich_message: dict | None = None
 
 
 class CallbackQueryMessage(msgspec.Struct, forbid_unknown_fields=False):

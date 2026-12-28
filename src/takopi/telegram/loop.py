@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -35,7 +35,7 @@ from .commands.cancel import (
     handle_callback_steer,
     handle_cancel,
 )
-from .commands.file_transfer import FILE_PUT_USAGE
+from .commands.file_transfer import FILE_PUT_USAGE, _save_file_put_group
 from .commands.handlers import (
     dispatch_command,
     handle_agent_command,
@@ -396,7 +396,7 @@ class _PendingPrompt:
     reply_ref: MessageRef | None
     reply_id: int | None
     is_voice_transcribed: bool
-    forwards: list[tuple[int, str]]
+    forwards: list[TelegramIncomingMessage]
     cancel_scope: anyio.CancelScope | None = None
 
 
@@ -642,7 +642,7 @@ class ForwardCoalescer:
                 reason="empty_text",
             )
             return
-        pending.forwards.append((msg.message_id, text))
+        pending.forwards.append(msg)
         logger.debug(
             "forward.message.attached",
             chat_id=msg.chat_id,
@@ -1510,15 +1510,9 @@ async def run_main_loop(
 
                 prompt_text = resolved.prompt
                 if pending.forwards:
-                    forwarded = [
-                        text
-                        for _, text in sorted(
-                            pending.forwards,
-                            key=lambda item: item[0],
-                        )
-                    ]
+                    pending.forwards.sort(key=lambda item: item.message_id)
                     prompt_text = _format_forwarded_prompt(
-                        forwarded,
+                        [item.text for item in pending.forwards],
                         prompt_text,
                     )
 
@@ -1531,6 +1525,33 @@ async def run_main_loop(
                 )
                 if not ok:
                     return
+                # _forward_key groups messages by chat, topic and sender.
+                photos = [
+                    replace(item, document=photo)
+                    for item in (msg, *pending.forwards)
+                    for photo in item.article_photos
+                ]
+                if photos:
+                    paths = []
+                    if (
+                        cfg.files.enabled
+                        and cfg.files.auto_put
+                        and cfg.files.auto_put_mode == "prompt"
+                    ):
+                        saved = await _save_file_put_group(
+                            cfg, msg, "", photos, resolved.context, state.topic_store
+                        )
+                        if saved:
+                            paths = [
+                                f"[uploaded file: {f.rel_path.as_posix()}]"
+                                for f in saved.saved
+                                if f.rel_path
+                            ]
+                    if len(paths) < len(photos):
+                        paths.append(
+                            f"[unavailable article photos: {len(photos) - len(paths)}]"
+                        )
+                    prompt_text = _build_upload_prompt(prompt_text, "\n".join(paths))
                 await dispatch_prompt_run(
                     msg=msg,
                     prompt_text=prompt_text,
