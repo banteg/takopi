@@ -48,6 +48,7 @@ If you expect to edit config while Takopi is running, set:
 | `chat_id` | int | (required) | Default chat id. |
 | `allowed_user_ids` | int[] | `[]` | Allowed sender user ids. Empty disables sender filtering; when set, only these users can interact (including DMs). |
 | `message_overflow` | `"trim"`\|`"split"` | `"trim"` | How to handle long final responses. |
+| `rich_messages` | `"off"`\|`"auto"`\|`"always"` | `"off"` | Send final answers via `sendRichMessage` so GFM tables render natively. Falls back to a regular message if the payload is rejected. |
 | `forward_coalesce_s` | float | `1.0` | Quiet window for combining a prompt with immediately-following forwarded messages; set `0` to disable. |
 | `voice_transcription` | bool | `false` | Enable voice note transcription. |
 | `voice_max_bytes` | int | `10485760` | Max voice note size (bytes). |
@@ -73,6 +74,7 @@ When `allowed_user_ids` is set, updates without a sender id (for example, some c
 | `enabled` | bool | `false` | Enable `/file put` and `/file get`. |
 | `auto_put` | bool | `true` | Auto-save uploads. |
 | `auto_put_mode` | `"upload"`\|`"prompt"` | `"upload"` | Whether uploads also start a run. |
+| `outputs_dir` | string | unset | Absolute directory for agent output attachments on POSIX. Requires file transfers and explicit sender allowlists. |
 | `uploads_dir` | string | `"incoming"` | Relative path inside the repo/worktree. |
 | `allowed_user_ids` | int[] | `[]` | Allowed senders for file transfer; empty allows private chats (group usage requires admin). |
 | `deny_globs` | string[] | (defaults) | Glob denylist (e.g. `.git/**`, `**/*.pem`). |

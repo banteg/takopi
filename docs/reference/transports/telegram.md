@@ -178,6 +178,83 @@ instead:
 Split mode sends multiple messages. Each chunk includes the footer; follow-up
 chunks add a "continued (N/M)" header.
 
+## Rich messages (optional)
+
+Regular bot messages are CommonMark rendered to entities by sulguk, which
+flattens GFM pipe tables. Bot API 10.1 added
+[`sendRichMessage`](https://core.telegram.org/bots/api#sendrichmessage), whose
+Rich Markdown renders tables natively. It is off by default:
+
+=== "takopi config"
+
+    ```sh
+    takopi config set transports.telegram.rich_messages "auto"
+    ```
+
+=== "toml"
+
+    ```toml
+    [transports.telegram]
+    rich_messages = "auto" # off | auto | always
+    ```
+
+- **`off`** (default): regular messages only.
+- **`auto`**: rich markdown when the final answer contains a GFM table
+  (`| col |` + `|---|`) or a level-2+ heading in a long answer. Fenced code
+  blocks are not scanned for headings. Checklists, highlights, spoilers, formulas,
+  footnotes, collapsible sections and inline media also trigger rich rendering.
+- **`always`**: every final answer goes out as rich markdown.
+
+Only final answers are affected; progress updates stay on regular messages.
+
+With `message_overflow = "split"`, takopi first tries to send or edit one
+complete rich message. If the answer exceeds the rich message limits (32768
+characters, 500 blocks, 20 table columns) or Telegram rejects the rich
+payload, takopi uses the regular rendering and sends the remaining chunks
+in order. A successful rich message needs no follow-ups.
+
+Requires a Telegram client recent enough to render rich messages.
+
+Use `<details><summary>Title</summary>…</details>` for collapsible notes.
+A fenced block tagged `copy` adds a copy button for a single printable line
+of up to 256 characters. The button copies the displayed text.
+
+### Agent output attachments
+
+On POSIX, you can let any engine return local files in the original chat and
+topic. Create a private output directory writable by the bot and the agent. The agent must be able to write to the same filesystem and return the requested Markdown links.
+Set the absolute path and replace the example ID with your Telegram user ID.
+
+```toml
+[transports.telegram]
+allowed_user_ids = [123456]
+rich_messages = "auto"
+
+[transports.telegram.files]
+enabled = true
+allowed_user_ids = [123456]
+outputs_dir = "/path/to/private/outputs"
+```
+
+This feature stays off unless the Telegram sender allowlist is nonempty
+and every sender is on the file allowlist. Only enable it for trusted users.
+Each agent turn gets a fresh path in its prompt. The agent can place final
+files there and link them with `[label](sandbox:/absolute/path/to/file)`.
+Only direct children of that turn's directory qualify. Hidden files, denied
+names, symlinks and hard links are rejected. Up to ten distinct files share
+a 50 MiB budget per answer. Files remain on disk until you remove them.
+
+With [rich media](https://core.telegram.org/bots/api#inputrichmessagemedia)
+enabled, place one photo or video link on each consecutive line for a
+slideshow. Use the same line or a table for a collage. Separate groups with
+a blank line. PNG, JPEG and WebP images up to 10 MiB, MP4 video, GIF,
+MP3, M4A and Ogg Opus voice notes can appear inline. Other files are sent
+as documents. Supergroup links point to the uploaded messages.
+
+If rich messages are off, the rich payload exceeds the limits or the rich send fails,
+media fall back to documents. Check the original topic before retrying an
+unconfirmed delivery.
+
 ## Forum topics (optional)
 
 If you chose the **workspace** workflow during onboarding, topics are already enabled.

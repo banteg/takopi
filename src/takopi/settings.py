@@ -80,6 +80,7 @@ class TelegramFilesSettings(BaseModel):
     auto_put: bool = True
     auto_put_mode: Literal["upload", "prompt"] = "upload"
     uploads_dir: NonEmptyStr = "incoming"
+    outputs_dir: Path | None = None
     allowed_user_ids: list[StrictInt] = Field(default_factory=list)
     deny_globs: list[NonEmptyStr] = Field(
         default_factory=lambda: [
@@ -90,6 +91,13 @@ class TelegramFilesSettings(BaseModel):
             ".ssh/**",
         ]
     )
+
+    @field_validator("outputs_dir")
+    @classmethod
+    def _validate_outputs_dir(cls, value: Path | None) -> Path | None:
+        if value is not None and not value.is_absolute():
+            raise ValueError("outputs_dir must be an absolute path")
+        return value
 
     @field_validator("uploads_dir")
     @classmethod
@@ -106,6 +114,7 @@ class TelegramTransportSettings(BaseModel):
     chat_id: ChatId
     allowed_user_ids: list[StrictInt] = Field(default_factory=list)
     message_overflow: Literal["trim", "split"] = "trim"
+    rich_messages: Literal["off", "auto", "always"] = "off"
     voice_transcription: bool = False
     voice_max_bytes: StrictInt = 10 * 1024 * 1024
     voice_transcription_model: NonEmptyStr = "gpt-4o-mini-transcribe"

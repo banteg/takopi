@@ -80,11 +80,16 @@ class IncomingMessage:
     thread_id: ThreadId | None = None
 
 
+type FinalRenderer = Callable[[str], RenderedMessage]
+type FileDelivery = Callable[[str, FinalRenderer], Awaitable[RenderedMessage]]
+
+
 @dataclass(frozen=True, slots=True)
 class ExecBridgeConfig:
     transport: Transport
     presenter: Presenter
     final_notify: bool
+    prepare_files: Callable[[IncomingMessage], tuple[str, FileDelivery]] | None = None
 
 
 @dataclass(slots=True)
@@ -424,6 +429,11 @@ async def handle_message(
     resume_strip = strip_resume_line or is_resume_line
     runner_text = _strip_resume_lines(incoming.text, is_resume_line=resume_strip)
 
+    deliver_files = None
+    if cfg.prepare_files and runner_text:
+        hint, deliver_files = cfg.prepare_files(incoming)
+        runner_text = f"{runner_text}\n\n{hint}"
+
     progress_tracker = ProgressTracker(engine=runner.engine)
     progress_tracker.set_resume(resume_token)
 
@@ -605,19 +615,25 @@ async def handle_message(
         resume_formatter=runner.format_resume,
         context_line=context_line,
     )
-    final_rendered = cfg.presenter.render_final(
-        state,
-        elapsed_s=elapsed,
-        status=status,
-        answer=final_answer,
-    )
+
+    def render(answer: str) -> RenderedMessage:
+        return cfg.presenter.render_final(
+            state, elapsed_s=elapsed, status=status, answer=answer
+        )
+
+    if run_ok and deliver_files and "sandbox:" in final_answer:
+        final_rendered = await deliver_files(final_answer, render)
+    else:
+        final_rendered = render(final_answer)
     logger.debug(
         "handle.final.rendered",
         rendered=final_rendered.text,
         status=status,
     )
 
-    can_edit_final = progress_ref is not None
+    can_edit_final = (
+        progress_ref is not None and "media_fallback" not in final_rendered.extra
+    )
     edit_ref = None if cfg.final_notify or not can_edit_final else progress_ref
 
     await send_result_message(

@@ -12,6 +12,7 @@ from ..runner_bridge import ExecBridgeConfig
 from ..settings import TelegramTopicsSettings, TelegramTransportSettings
 from ..transport_runtime import TransportRuntime
 from ..transports import SetupResult, TransportBackend
+from .attachments import attachment_handler
 from .bridge import (
     TelegramBridgeConfig,
     TelegramPresenter,
@@ -121,10 +122,14 @@ class TelegramBackend(TransportBackend):
         )
         bot = TelegramClient(token)
         transport = TelegramTransport(bot)
-        presenter = TelegramPresenter(message_overflow=settings.message_overflow)
+        presenter = TelegramPresenter(
+            message_overflow=settings.message_overflow,
+            rich_messages=settings.rich_messages,
+        )
         exec_cfg = ExecBridgeConfig(
             transport=transport,
             presenter=presenter,
+            prepare_files=attachment_handler(bot, settings),
             final_notify=final_notify,
         )
         cfg = TelegramBridgeConfig(
