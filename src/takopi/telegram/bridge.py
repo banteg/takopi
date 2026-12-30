@@ -142,11 +142,12 @@ class TelegramPresenter:
             # is not what that means.
             logger.debug("telegram.rich_message.skipped", reason="split")
             return None
-        exceeded = rich_limit_exceeded(raw_md)
+        rich = build_input_rich_message(raw_md)
+        exceeded = rich_limit_exceeded(rich["markdown"])
         if exceeded is not None:
             logger.debug("telegram.rich_message.skipped", reason=exceeded)
             return None
-        return build_input_rich_message(raw_md)
+        return rich
 
 
 def _normalized_progress_label(label: str) -> str:
@@ -271,6 +272,9 @@ class TelegramTransport:
             )
             if sent is None:
                 logger.warning("telegram.rich_message.send_failed", chat_id=chat_id)
+                if fallback := message.extra.get("media_fallback"):
+                    message = await fallback()
+                    followups = self._extract_followups(message)
         if sent is None:
             sent = await self._bot.send_message(
                 chat_id=chat_id,

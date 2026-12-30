@@ -440,7 +440,14 @@ class HttpBotClient:
             }
         if reply_markup is not None:
             params["reply_markup"] = reply_markup
-        result = await self._post("sendRichMessage", params)
+        if "_uploads" in rich_message:
+            rich = rich_message.copy()
+            uploads = rich.pop("_uploads")
+            params["rich_message"] = rich
+            form = {k: msgspec.json.encode(v).decode() for k, v in params.items()}
+            result = await self._post_form("sendRichMessage", form, uploads)
+        else:
+            result = await self._post("sendRichMessage", params)
         return self._decode_result(
             method="sendRichMessage", payload=result, model=Message
         )

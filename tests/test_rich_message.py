@@ -64,3 +64,38 @@ def test_escape_raw_html_keeps_blockquotes() -> None:
 def test_build_input_rich_message_escapes() -> None:
     payload = build_input_rich_message("# hi <T>\n")
     assert payload == {"markdown": "# hi &lt;T>\n"}
+
+
+def test_auto_rich_features():
+    for text in (
+        "- [x] done",
+        "==note==",
+        "||answer||",
+        "$x^2$",
+        "[^1]: link",
+        "![noon](tg://time?unix=1)",
+        "<details><summary>More</summary>body</details>",
+        "```math\nx\n```",
+    ):
+        assert should_use_rich_message(text, "auto")
+        assert not should_use_rich_message(text, "off")
+    assert not should_use_rich_message("`==example==`", "auto")
+    assert not should_use_rich_message("```md\n- [x] task\n```", "auto")
+
+
+def test_presentation_tags_and_copy_only():
+    note = "<details open><summary>Info</summary>H<sub>2</sub>O</details>"
+    assert escape_raw_html(note) == note
+    for raw in (
+        '<details onclick="x">',
+        '<tg-button type="callback_data">',
+        "<script>",
+        '<img src="local">',
+    ):
+        assert raw not in escape_raw_html(raw)
+        assert raw not in escape_raw_html("` unmatched " + raw)
+    snippet = '```copy\na"<b>&\n```'
+    assert should_use_rich_message(snippet, "auto")
+    output = escape_raw_html(snippet)
+    assert 'type="copy_text" text="a&quot;&lt;b&gt;&amp;"' in output
+    assert "tg-button" not in escape_raw_html("```copy\n" + "x" * 257 + "\n```")

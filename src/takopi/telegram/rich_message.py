@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import re
 from typing import Any, Literal
 
@@ -12,7 +13,15 @@ MAX_RICH_CHARS = 32768
 MAX_RICH_BLOCKS = 500
 MAX_RICH_COLUMNS = 20
 
-# auto mode only reaches for rich markdown once an answer is substantial.
+_RICH_FEATURE = re.compile(
+    r"!\[[^\]\n]*\]\(tg://(?:photo|video|audio|document|time)\?"
+    r"|^\s*[-*] \[[ xX]\] |^\[\^[^\]]+\]: |\$\$.+?\$\$|\$[^$\n]+\$"
+    r"|==[^=]+==|\|\|[^|]+\|\||<(?:details(?: open)?|u|ins|sub|sup|tg-spoiler)>"
+)
+_SAFE_TAG = re.compile(
+    r"<(?!/?(?:details|summary|u|ins|sub|sup|tg-spoiler)>|details open>)"
+)
+
 _MIN_HEADING_ANSWER_CHARS = 400
 
 # GFM table: header row + separator |---|
@@ -69,7 +78,13 @@ def should_use_rich_message(text: str, mode: RichMessagesMode) -> bool:
         return False
     if mode == "always":
         return True
-    # auto: tables (common agent reports) or level-2+ headings in long answers
+    if any(
+        _RICH_FEATURE.search(re.sub(r"`[^`]*`", "", line))
+        for line in _prose_lines(stripped)
+    ):
+        return True
+    if re.search(r"(?m)^```(?:copy|math) *$", stripped):
+        return True
     if markdown_has_gfm_table(stripped):
         return True
     if len(stripped) <= _MIN_HEADING_ANSWER_CHARS:
@@ -97,7 +112,7 @@ def rich_limit_exceeded(markdown: str) -> str | None:
 
 
 def escape_raw_html(markdown: str) -> str:
-    """Neutralize tag openers outside code, matching what the sulguk path does.
+    """Allow only presentation tags without arbitrary attributes outside code.
 
     Rich Markdown accepts arbitrary HTML, and agent answers are full of `Vec<T>`
     and JSX fragments that are not meant as markup. Only `<` is escaped: `>` at
@@ -105,22 +120,33 @@ def escape_raw_html(markdown: str) -> str:
     """
     out: list[str] = []
     fence: str | None = None
+    copy_start = None
     for line in markdown.splitlines(keepends=True):
         stripped = line.lstrip()
         if fence is not None:
             out.append(line)
             if stripped.startswith(fence):
                 fence = None
+                if copy_start is not None:
+                    value = "".join(out[copy_start:-1]).rstrip("\r\n")
+                    if value.isprintable() and 1 <= len(value) <= 256:
+                        out.append(
+                            f'\n\n<tg-button type="copy_text" text="{html.escape(value)}">Copy</tg-button>\n'
+                        )
+                    copy_start = None
             continue
         if stripped.startswith("```") or stripped.startswith("~~~"):
             fence = "```" if stripped.startswith("```") else "~~~"
+            if stripped.strip() == "```copy":
+                copy_start = len(out) + 1
+                line = "```\n"
             out.append(line)
             continue
         # odd segments are inline code spans and are left alone
-        segments = line.split("`")
+        segments = re.split(r"(`[^`]*`)", line)
         out.append(
-            "`".join(
-                seg if index % 2 else seg.replace("<", "&lt;")
+            "".join(
+                seg if index % 2 else _SAFE_TAG.sub("&lt;", seg)
                 for index, seg in enumerate(segments)
             )
         )

@@ -201,7 +201,8 @@ Rich Markdown renders tables natively. It is off by default:
 - **`off`** (default): regular messages only.
 - **`auto`**: rich markdown when the final answer contains a GFM table
   (`| col |` + `|---|`) or a level-2+ heading in a long answer. Fenced code
-  blocks are not scanned, so a `## ` inside a shell snippet does not count.
+  blocks are not scanned for headings. Checklists, highlights, spoilers, formulas,
+  footnotes, collapsible sections and inline media also trigger rich rendering.
 - **`always`**: every final answer goes out as rich markdown.
 
 Only final answers are affected; progress updates stay on regular messages.
@@ -213,6 +214,46 @@ enabling this cannot drop an answer. Answers that need `message_overflow =
 "split"` also stay on the regular path.
 
 Requires a Telegram client recent enough to render rich messages.
+
+Use `<details><summary>Title</summary>…</details>` for collapsible notes.
+A fenced block tagged `copy` adds a copy button for a single printable line
+of up to 256 characters. The button copies the displayed text.
+
+### Codex output attachments
+
+On POSIX, you can let Codex return local files in the original chat and
+topic. Create a private output directory writable by the bot and Codex.
+Set the absolute path and replace the example ID with your Telegram user ID.
+
+```toml
+[transports.telegram]
+allowed_user_ids = [123456]
+rich_messages = "auto"
+
+[transports.telegram.files]
+enabled = true
+allowed_user_ids = [123456]
+outputs_dir = "/path/to/private/outputs"
+```
+
+This feature stays off unless the Telegram sender allowlist is nonempty
+and every sender is on the file allowlist. Only enable it for trusted users.
+Each Codex turn gets a fresh path in its prompt. The agent can place final
+files there and link them with `[label](sandbox:/absolute/path/to/file)`.
+Only direct children of that turn's directory qualify. Hidden files, denied
+names, symlinks and hard links are rejected. Up to ten distinct files share
+a 50 MiB budget per answer. Files remain on disk until you remove them.
+
+With [rich media](https://core.telegram.org/bots/api#inputrichmessagemedia)
+enabled, place one photo or video link on each consecutive line for a
+slideshow. Use the same line or a table for a collage. Separate groups with
+a blank line. PNG, JPEG and WebP images up to 10 MiB, MP4 video, GIF,
+MP3, M4A and Ogg Opus voice notes can appear inline. Other files are sent
+as documents. Supergroup links point to the uploaded messages.
+
+If rich messages are off, a reply needs splitting or the rich send fails,
+media fall back to documents. Check the original topic before retrying an
+unconfirmed delivery.
 
 ## Forum topics (optional)
 
