@@ -74,7 +74,7 @@ When `allowed_user_ids` is set, updates without a sender id (for example, some c
 | `enabled` | bool | `false` | Enable `/file put` and `/file get`. |
 | `auto_put` | bool | `true` | Auto-save uploads. |
 | `auto_put_mode` | `"upload"`\|`"prompt"` | `"upload"` | Whether uploads also start a run. |
-| `outputs_dir` | string | unset | Absolute directory for Codex output attachments on POSIX. Requires file transfers and explicit sender allowlists. |
+| `outputs_dir` | string | unset | Absolute directory for agent output attachments on POSIX. Requires file transfers and explicit sender allowlists. |
 | `uploads_dir` | string | `"incoming"` | Relative path inside the repo/worktree. |
 | `allowed_user_ids` | int[] | `[]` | Allowed senders for file transfer; empty allows private chats (group usage requires admin). |
 | `deny_globs` | string[] | (defaults) | Glob denylist (e.g. `.git/**`, `**/*.pem`). |

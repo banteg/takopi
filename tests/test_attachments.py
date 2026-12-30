@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from takopi.runner_bridge import ExecBridgeConfig, IncomingMessage, handle_message
+from takopi.runners.mock import Return, ScriptRunner
 from takopi.settings import TelegramFilesSettings, TelegramTransportSettings
 from takopi.telegram import attachments
 from takopi.telegram.api_schemas import Chat, Message
@@ -121,7 +122,10 @@ async def test_isolation_and_failed_receipts(tmp_path, monkeypatch, settings):
 
 
 @pytest.mark.anyio
-async def test_inline_gallery_and_rejected_upload(tmp_path, monkeypatch, settings):
+@pytest.mark.parametrize("engine", ["codex", "claude", "opencode", "pi"])
+async def test_inline_gallery_and_rejected_upload(
+    tmp_path, monkeypatch, settings, engine
+):
     from takopi.telegram.bridge import TelegramTransport
     from takopi.transport import SendOptions
 
@@ -147,12 +151,14 @@ async def test_inline_gallery_and_rejected_upload(tmp_path, monkeypatch, setting
         False,
         attachments.attachment_handler(bot, settings),
     )
+    runner = ScriptRunner([Return(answer=answer)], engine=engine)
     await handle_message(
         cfg,
-        runner=_return_runner(answer=answer),
+        runner=runner,
         incoming=IncomingMessage(chat.id, 17, "send", thread_id=7),
         resume_token=None,
     )
+    assert f"sandbox:{directory}/filename" in runner.calls[0][0]
     message = transport.send_calls[-1]["message"]
     rich = message.extra["rich_message"]
     assert "A · B" in rich["markdown"] and "home.png" not in rich["markdown"]

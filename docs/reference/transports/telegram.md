@@ -219,10 +219,10 @@ Use `<details><summary>Title</summary>…</details>` for collapsible notes.
 A fenced block tagged `copy` adds a copy button for a single printable line
 of up to 256 characters. The button copies the displayed text.
 
-### Codex output attachments
+### Agent output attachments
 
-On POSIX, you can let Codex return local files in the original chat and
-topic. Create a private output directory writable by the bot and Codex.
+On POSIX, you can let any engine return local files in the original chat and
+topic. Create a private output directory writable by the bot and the agent. The agent must be able to write to the same filesystem and return the requested Markdown links.
 Set the absolute path and replace the example ID with your Telegram user ID.
 
 ```toml
@@ -238,7 +238,7 @@ outputs_dir = "/path/to/private/outputs"
 
 This feature stays off unless the Telegram sender allowlist is nonempty
 and every sender is on the file allowlist. Only enable it for trusted users.
-Each Codex turn gets a fresh path in its prompt. The agent can place final
+Each agent turn gets a fresh path in its prompt. The agent can place final
 files there and link them with `[label](sandbox:/absolute/path/to/file)`.
 Only direct children of that turn's directory qualify. Hidden files, denied
 names, symlinks and hard links are rejected. Up to ten distinct files share

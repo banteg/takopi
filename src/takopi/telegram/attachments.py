@@ -1,4 +1,4 @@
-"""Deliver explicit Codex output links once, before rich/plain rendering."""
+"""Deliver explicit agent output links once, before rich/plain rendering."""
 
 from __future__ import annotations
 

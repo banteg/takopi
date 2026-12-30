@@ -430,7 +430,7 @@ async def handle_message(
     runner_text = _strip_resume_lines(incoming.text, is_resume_line=resume_strip)
 
     deliver_files = None
-    if cfg.prepare_files and runner_text and runner.engine == "codex":
+    if cfg.prepare_files and runner_text:
         hint, deliver_files = cfg.prepare_files(incoming)
         runner_text = f"{runner_text}\n\n{hint}"
 
