@@ -98,7 +98,7 @@ def rich_limit_exceeded(markdown: str) -> str | None:
     Blocks are counted the way the Bot API docs describe them (table rows and
     list items each count), so this is an approximation that errs high.
     """
-    if len(markdown.encode("utf-8")) > MAX_RICH_CHARS:
+    if len(markdown) > MAX_RICH_CHARS:
         return "chars"
     blocks = 0
     for line in _prose_lines(markdown):

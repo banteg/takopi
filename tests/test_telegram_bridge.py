@@ -404,7 +404,10 @@ def test_telegram_presenter_rich_keeps_regular_rendering() -> None:
     assert rendered.extra["entities"] == plain.extra["entities"]
 
 
-def test_telegram_presenter_rich_skipped_when_splitting() -> None:
+@pytest.mark.anyio
+@pytest.mark.parametrize("edit", [False, True])
+@pytest.mark.parametrize("supported", [False, True])
+async def test_rich_split_only_on_fallback(edit: bool, supported: bool) -> None:
     presenter = TelegramPresenter(rich_messages="auto", message_overflow="split")
     rendered = presenter.render_final(
         ProgressTracker(engine="codex").snapshot(),
@@ -413,8 +416,30 @@ def test_telegram_presenter_rich_skipped_when_splitting() -> None:
         answer=RICH_TABLE_ANSWER + "x" * (MAX_BODY_CHARS + 10),
     )
 
-    assert rendered.extra.get("followups")
-    assert "rich_message" not in rendered.extra
+    chunks = rendered.extra["followups"]
+    assert chunks
+    assert rendered.extra["rich_message"]["markdown"].endswith(
+        "x" * (MAX_BODY_CHARS + 10)
+    )
+    bot = FakeBot()
+    bot.rich_supported = supported
+    transport = TelegramTransport(bot)
+    if edit:
+        assert await transport.edit(
+            ref=MessageRef(channel_id=123, message_id=42), message=rendered
+        )
+        assert len(bot.edit_calls) == (1 if supported else 2)
+        assert bot.edit_calls[0]["rich_message"] == rendered.extra["rich_message"]
+        if not supported:
+            assert bot.edit_calls[1]["text"] == rendered.text
+    else:
+        assert await transport.send(channel_id=123, message=rendered)
+        assert len(bot.rich_calls) == 1
+        assert bot.rich_calls[0]["rich_message"] == rendered.extra["rich_message"]
+    expected = [] if supported else [chunk.text for chunk in chunks]
+    if not edit and not supported:
+        expected.insert(0, rendered.text)
+    assert [call["text"] for call in bot.send_calls] == expected
 
 
 def test_telegram_presenter_rich_skipped_over_column_limit() -> None:

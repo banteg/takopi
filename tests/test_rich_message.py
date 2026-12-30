@@ -42,6 +42,8 @@ def test_should_use_rich_auto_headings_need_line_start() -> None:
 
 def test_rich_limit_exceeded() -> None:
     assert rich_limit_exceeded(TABLE) is None
+    assert rich_limit_exceeded("я" * MAX_RICH_CHARS) is None
+    assert rich_limit_exceeded("я" * (MAX_RICH_CHARS + 1)) == "chars"
     wide = "|" + "|".join(f" c{i} " for i in range(25)) + "|"
     assert rich_limit_exceeded(f"{wide}\n") == "columns"
     assert rich_limit_exceeded("x" * (MAX_RICH_CHARS + 1)) == "chars"

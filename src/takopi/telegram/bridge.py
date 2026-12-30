@@ -123,7 +123,7 @@ class TelegramPresenter:
         else:
             text, entities = prepare_telegram(parts)
             extra = {"entities": entities, "reply_markup": CLEAR_MARKUP}
-        rich = self._rich_payload(parts, has_followups="followups" in extra)
+        rich = self._rich_payload(parts)
         if rich is not None:
             extra["rich_message"] = rich
         # text/entities stay the sulguk rendering: every rich call falls back to
@@ -131,16 +131,9 @@ class TelegramPresenter:
         # regular message instead of dropping the answer.
         return RenderedMessage(text=text, extra=extra)
 
-    def _rich_payload(
-        self, parts: MarkdownParts, *, has_followups: bool
-    ) -> dict[str, object] | None:
+    def _rich_payload(self, parts: MarkdownParts) -> dict[str, object] | None:
         raw_md = assemble_markdown_parts(parts)
         if not should_use_rich_message(raw_md, self._rich_messages):
-            return None
-        if has_followups:
-            # message_overflow = "split" was asked for; one oversized rich call
-            # is not what that means.
-            logger.debug("telegram.rich_message.skipped", reason="split")
             return None
         rich = build_input_rich_message(raw_md)
         exceeded = rich_limit_exceeded(rich["markdown"])
@@ -275,6 +268,8 @@ class TelegramTransport:
                 if fallback := message.extra.get("media_fallback"):
                     message = await fallback()
                     followups = self._extract_followups(message)
+            else:
+                followups = []
         if sent is None:
             sent = await self._bot.send_message(
                 chat_id=chat_id,
@@ -334,6 +329,8 @@ class TelegramTransport:
             )
             if edited is None:
                 logger.warning("telegram.rich_message.edit_failed", chat_id=chat_id)
+            else:
+                followups = []
         if edited is None:
             edited = await self._bot.edit_message_text(
                 chat_id=chat_id,

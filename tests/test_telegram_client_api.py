@@ -1,3 +1,5 @@
+import json
+
 import httpx
 import pytest
 
@@ -176,3 +178,44 @@ async def test_decode_result_invalid_payload_returns_none() -> None:
     client = HttpBotClient("token", http_client=httpx.AsyncClient())
     assert client._decode_result(method="getMe", payload=["bad"], model=User) is None
     await client.close()
+
+
+@pytest.mark.anyio
+async def test_rich_http_requests() -> None:
+    rich = {"markdown": "| A | B |\n|---|---|\n| 1 | 2 |"}
+    methods = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        method = request.url.path.split("/")[-1]
+        methods.append(method)
+        payload = json.loads(request.content)
+        assert payload["rich_message"] == rich
+        assert {"text", "entities", "parse_mode"}.isdisjoint(payload)
+        if method == "sendRichMessage":
+            assert payload["message_thread_id"] == 10
+            assert payload["reply_parameters"]["message_id"] == 7
+        else:
+            assert payload["message_id"] == 9
+        return httpx.Response(
+            200,
+            json={
+                "ok": True,
+                "result": {
+                    "message_id": 9,
+                    "chat": {"id": 1, "type": "supergroup"},
+                    "rich_message": {"blocks": [{"type": "paragraph", "text": "ok"}]},
+                },
+            },
+        )
+
+    client = HttpBotClient(
+        "token", http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
+    try:
+        assert await client.send_rich_message(
+            1, rich, reply_to_message_id=7, message_thread_id=10
+        )
+        assert await client.edit_message_text(1, 9, "fallback", rich_message=rich)
+        assert methods == ["sendRichMessage", "editMessageText"]
+    finally:
+        await client.close()
